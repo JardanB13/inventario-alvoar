@@ -1,8 +1,9 @@
-:root{color-scheme:light dark;
+:root{--bg:#f4f6f8;--card:#fff;--ink:#14202b;--muted:#5b6b7a;--line:#dde3e9;--acc:#1f6fd1;--frio:#fde2e6;--seco:#fff4c2;--pri:#12355b;--pri-ink:#fff;--venc:#8b1a1a;--crit:#e5534b;--aten:#f0a43a;--ok:#4caf6a}
+@supports (color:light-dark(#000,#fff)){:root{color-scheme:light dark;
   --bg:light-dark(#f4f6f8,#0f1720);--card:light-dark(#fff,#18222e);--ink:light-dark(#14202b,#e8eef4);--muted:light-dark(#5b6b7a,#9aabba);
   --line:light-dark(#dde3e9,#2a3846);--pri:#12355b;--pri-ink:#fff;--acc:light-dark(#1f6fd1,#6aa8ff);
   --frio:light-dark(#fde2e6,#4a2630);--seco:light-dark(#fff4c2,#4a4122);
-  --venc:#8b1a1a;--crit:#e5534b;--aten:#f0a43a;--ok:#4caf6a}
+  --venc:#8b1a1a;--crit:#e5534b;--aten:#f0a43a;--ok:#4caf6a}}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -54,5 +55,5 @@ td input{min-height:36px;padding:4px 8px;font-size:14px}
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);width:min(640px,94vw);padding:0}
 dialog form{padding:18px}dialog::backdrop{background:#0008}
 .loading{color:var(--muted)}
-.warn{background:light-dark(#fff4d6,#3a3218);border:1px solid var(--aten);border-radius:8px;padding:10px 12px;font-size:14px}
+.warn{background:#fff4d6;color:#14202b;border:1px solid var(--aten);border-radius:8px;padding:10px 12px;font-size:14px}
 @media(max-width:600px){h1{font-size:24px}.kpi b{font-size:24px}}

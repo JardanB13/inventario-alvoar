@@ -84,14 +84,19 @@ const API = (CFG.API_URL || '').replace(/\/+$/, '');
 const usaApi = !!API;
 async function api(caminho, opt = {}) {
   const token = LS.get('inv.token', '');
-  const r = await fetch(API + caminho, { ...opt, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(opt.headers || {}) } });
+  // Servidor grátis pode estar "dormindo": não deixa a tela presa esperando para sempre
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), opt.timeout || 75000);
+  let r;
+  try { r = await fetch(API + caminho, { ...opt, signal: ctl.signal, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(opt.headers || {}) } }); }
+  catch (e) { const err = new Error(e.name === 'AbortError' ? 'o servidor demorou para responder; tente de novo' : 'sem conexão com o servidor'); err.status = 0; throw err; }
+  finally { clearTimeout(t); }
   if (r.status === 401 && caminho !== '/api/login') { LS.set('inv.token', ''); }
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} const e = new Error(typeof m === 'string' ? m : JSON.stringify(m)); e.status = r.status; throw e; }
   return r.json();
 }
 
 const DB = usaApi ? {
-  produtos: () => api('/api/produtos'),
+  produtos: () => api('/api/produtos', { timeout: 20000 }),
   salvarProdutos: rows => api('/api/produtos', { method: 'POST', body: JSON.stringify(rows) }),
   enviar: rows => api('/api/contagens', { method: 'POST', body: JSON.stringify(rows) }),
   contagens: () => api('/api/contagens'),
@@ -109,10 +114,10 @@ const DB = usaApi ? {
 };
 $('#mode').textContent = usaApi ? 'Conectado ao banco de dados' : 'Modo demonstração: dados só neste navegador';
 
-let PRODUTOS = new Map();
+let PRODUTOS = new Map((LS.get('inv.cache.produtos', []) || []).map(p => [String(p.codigo), p]));
 async function carregarProdutos() {
   try { const lst = await DB.produtos(); PRODUTOS = new Map(lst.map(p => [String(p.codigo), p])); LS.set('inv.cache.produtos', lst); }
-  catch (e) { const lst = LS.get('inv.cache.produtos', []); PRODUTOS = new Map(lst.map(p => [String(p.codigo), p])); toast('Sem conexão: usando a última lista de produtos'); }
+  catch (e) { if (!PRODUTOS.size) { const lst = LS.get('inv.cache.produtos', []); PRODUTOS = new Map(lst.map(p => [String(p.codigo), p])); } }
 }
 
 /* ---------- roteamento (#conferente-1, #conferente-2, #analista) ---------- */
@@ -220,7 +225,7 @@ function telaConferente(n) {
     [fMat, fCx, fUn, fVal, fObs, fNovo].forEach(i => i.value = ''); atualizaMat(); fMat.focus();
     toast('Item anotado');
   };
-  fVal.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#c-form').requestSubmit(); } });
+  fVal.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#f-add').click(); } });
 
   function desenha() {
     const pend = fila.filter(r => r.status === 'pendente').length;
@@ -458,12 +463,23 @@ function telaLogin() {
   };
 }
 
+/* ---------- biblioteca do Excel: só baixa quando precisa ---------- */
+let excelP;
+function carregaExcel() {
+  if (window.ExcelJS) return Promise.resolve();
+  return excelP || (excelP = new Promise((ok, falha) => {
+    const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+    sc.onload = ok; sc.onerror = () => { excelP = null; falha(new Error('não foi possível baixar o gerador de Excel')); }; document.head.append(sc);
+  }));
+}
+
 /* ---------- leitura de CSV / Excel ---------- */
 async function lerTabela(file) {
   if (/\.csv$/i.test(file.name)) {
     const txt = await file.text(); const sep = (txt.split('\n')[0].match(/;/g) || []).length >= (txt.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
     return txt.split(/\r?\n/).filter(l => l.trim()).map(l => { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map(s => s.trim()); });
   }
+  await carregaExcel();
   const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
   const ws = wb.worksheets[0]; const out = [];
   ws.eachRow({ includeEmpty: false }, row => { const v = []; row.eachCell({ includeEmpty: true }, (c, i) => { let x = c.value; if (x && typeof x === 'object') x = x.result ?? x.text ?? x.richText?.map(t => t.text).join('') ?? ''; v[i - 1] = x; }); out.push(v); });
@@ -473,7 +489,8 @@ async function lerTabela(file) {
 /* ---------- exportação Excel ---------- */
 const COR = { vencido: 'FF8B1A1A', critico: 'FFF8696B', atencao: 'FFFFC266', ok: 'FF63BE7B', FRIO: 'FFFFC7CE', SECO: 'FFFFEB9C' };
 async function exportarExcel(lista, nome, doConferente) {
-  if (!window.ExcelJS) return toast('Biblioteca de Excel não carregou');
+  toast('Gerando planilha…');
+  try { await carregaExcel(); } catch (e) { return toast(e.message); }
   const rows = lista.map(r => {
     const p = PRODUTOS.get(String(r.material));
     return { ...r, descricao: r.descricao || p?.descricao || '', total: qtdTotal(r, p), crit: criticidade(r.validade, p) };
@@ -563,5 +580,8 @@ function dialogoEmail(lista) {
 
 /* ---------- início ---------- */
 $('#brand').textContent = CFG.EMPRESA || 'Inventário Alvoar';
-carregarProdutos().then(rota);
+// Abre a tela na hora; a lista de produtos chega depois e atualiza a descrição
+rota();
+carregarProdutos().then(() => { const m = document.getElementById('f-mat'); if (m && m.value) m.dispatchEvent(new Event('input')); });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }

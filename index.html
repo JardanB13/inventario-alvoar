@@ -7,6 +7,10 @@
 <title>Inventário Alvoar</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%2312355b%22/%3E%3Cpath d=%22M9 17l5 5 9-11%22 stroke=%22white%22 stroke-width=%223%22 fill=%22none%22/%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Inventário">
 </head>
 <body>
 <header class="top">
@@ -17,8 +21,8 @@
 <main id="app"><p class="loading">Carregando…</p></main>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <dialog id="dlg"><form method="dialog" id="dlg-body"></form></dialog>
+<script>window.onerror=function(m){var a=document.getElementById("app");if(a&&/Carregando/.test(a.textContent))a.innerHTML="<p class=\"warn\">Não foi possível abrir o sistema neste navegador ("+String(m).replace(/</g,"&lt;")+"). Atualize o navegador do celular ou tente pelo Chrome.</p>";};</script>
 <script src="config.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
