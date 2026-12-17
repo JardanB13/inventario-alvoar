@@ -129,7 +129,7 @@ const DB = usaApi ? {
   async excluir(id) { LS.set('inv.demo.contagens', LS.get('inv.demo.contagens', []).filter(r => r.id !== id)); },
   async sessao() { return { demo: true }; }, async entrar() {}, async sair() {}
 };
-$('#mode').textContent = usaApi ? 'Conectado ao banco de dados' : 'Modo demonstração: dados só neste navegador';
+$('#mode').textContent = usaApi ? 'Online' : 'Demonstração'; $('#mode').title = usaApi ? 'Conectado ao banco de dados' : 'Modo demonstração: dados só neste navegador'; if (!usaApi) $('#mode').classList.add('demo');
 
 let PRODUTOS = new Map((LS.get('inv.cache.produtos', []) || []).map(p => [String(p.codigo), p]));
 async function carregarProdutos() {
@@ -150,13 +150,13 @@ function rota() {
 addEventListener('hashchange', rota);
 
 function telaInicio() {
-  $('#who').textContent = '';
-  app.innerHTML = `<h1>Quem vai usar?</h1>
+  $('#who').textContent = ''; document.body.dataset.arm = '';
+  app.innerHTML = `<section class="inicio"><h1>Quem vai usar?</h1>
   <p class="muted">Conferentes anotam a contagem no celular. A analista recebe tudo no Painel de Controle.</p>
-  <div class="grid roles">
-    ${(CFG.CONFERENTES || []).map((c, i) => `<a href="#conferente-${i + 1}"><b>${esc(c)}</b><span class="muted">Anotar contagem e exportar</span></a>`).join('')}
-    <a href="#analista"><b>Analista de inventário</b><span class="muted">Painel de Controle e importação</span></a>
-  </div>`;
+  <nav class="roles">
+    ${(CFG.CONFERENTES || []).map((c, i) => `<a href="#conferente-${i + 1}"><span class="ico">${i + 1}</span><span><b>${esc(c)}</b><span class="muted">Anotar a contagem da folha</span></span><span class="seta" aria-hidden="true">›</span></a>`).join('')}
+    <a href="#analista" class="analista"><span class="ico">A</span><span><b>Analista de inventário</b><span class="muted">Painel de Controle, importação e Excel</span></span><span class="seta" aria-hidden="true">›</span></a>
+  </nav></section>`;
 }
 
 /* =================== CONFERENTE =================== */
@@ -175,7 +175,7 @@ function telaConferente(n) {
   app.innerHTML = `
   <div class="card cab">
     <div class="row">
-      <div><label>Armazém</label><div class="seg" id="c-arm">${(CFG.ARMAZENS || []).map(a => `<button type="button" data-a="${esc(a)}">${esc(a)}</button>`).join('')}</div></div>
+      <div class="arm"><label>Armazém</label><div class="seg" id="c-arm">${(CFG.ARMAZENS || []).map(a => `<button type="button" data-a="${esc(a)}">${esc(a)}</button>`).join('')}</div></div>
       <div><label for="c-data">Data do inventário</label><input type="date" id="c-data"></div>
       <div class="pag"><label for="c-pag">Página</label><div class="passo"><button type="button" id="c-pmenos" aria-label="Página anterior">−</button><input id="c-pag" inputmode="numeric"><button type="button" id="c-pmais" aria-label="Próxima página">+</button></div></div>
     </div>
@@ -184,7 +184,7 @@ function telaConferente(n) {
   <div id="c-corpo"></div>`;
 
   const segs = [...app.querySelectorAll('#c-arm button')];
-  const setArm = a => { pref.armazem = a; segs.forEach(b => b.setAttribute('aria-pressed', b.dataset.a === a)); salvaPref(); };
+  const setArm = a => { pref.armazem = a; document.body.dataset.arm = a; segs.forEach(b => b.setAttribute('aria-pressed', b.dataset.a === a)); salvaPref(); };
   segs.forEach(b => b.onclick = () => setArm(b.dataset.a)); setArm(pref.armazem);
   const fData = $('#c-data'); fData.value = pref.data; fData.onchange = () => { pref.data = fData.value || hoje(); salvaPref(); desenhaAba(); };
   const fPag = $('#c-pag'); fPag.value = pref.pagina;
@@ -213,13 +213,13 @@ function telaConferente(n) {
         <div><label for="f-un">Unid.</label><input id="f-un" inputmode="decimal" placeholder="0"></div>
         <div><label>Total</label><output id="f-tot" class="tot-box">0</output></div>
       </div>
-      <div class="big" style="margin-top:8px"><label for="f-val">Data (válido até) — como na folha: 24-1</label><input id="f-val" inputmode="numeric" placeholder="24-1"></div>
+      <div class="big val"><label for="f-val">Válido até <span style="font-weight:400">(como na folha: 24-1)</span></label><input id="f-val" inputmode="numeric" placeholder="24-1"></div>
       <div class="hint" id="f-valhint"></div>
       <details class="obs"><summary>Observação</summary><input id="f-obs" placeholder="Ex.: avaria, lote, posição"></details>
-      <div class="row" style="margin-top:10px"><button class="pri" id="f-add" style="flex:3 1 200px">Adicionar linha</button><button type="button" id="f-cancel" hidden style="flex:1 1 90px">Cancelar</button><button type="button" id="f-del" hidden style="flex:1 1 90px">Excluir</button></div>
+      <div class="acts"><button class="pri" id="f-add">Adicionar linha</button><button type="button" id="f-cancel" hidden>Cancelar</button><button type="button" id="f-del" hidden>Excluir</button></div>
     </form>
     <div class="card">
-      <div class="row" style="align-items:center"><h2 style="margin:0">Página ${esc(pref.pagina)}</h2><span class="muted small" id="c-cont" style="text-align:right"></span></div>
+      <div class="pg-head"><h2>Página ${esc(pref.pagina)}</h2><span class="muted small" id="c-cont"></span></div>
       <div class="scroll"><table class="tfolha"><thead><tr><th class="num">Nº</th><th>Código</th><th class="num">Palete</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total</th><th>Data</th></tr></thead><tbody id="c-lista"></tbody></table></div>
       <p class="muted small" style="margin:8px 0 0">Toque numa linha para corrigir.</p>
     </div>`;
@@ -331,7 +331,7 @@ function telaConferente(n) {
 
 /* =================== ANALISTA =================== */
 async function telaAnalista() {
-  $('#who').textContent = 'Analista';
+  $('#who').textContent = 'Analista'; document.body.dataset.arm = '';
   const s = await DB.sessao();
   if (!s) return telaLogin();
   const f = Object.assign({ data: '', armazem: '', conferente: '', nivel: '', busca: '', aba: 'painel', ordem: 'endereco' }, LS.get('inv.filtros', {}));
@@ -340,16 +340,15 @@ async function telaAnalista() {
   app.innerHTML = `
   <div class="painel-top">
     <div class="marca"><span class="logo">Alvoar</span><span class="sub">lácteos</span></div>
-    <h1>Painel de Controle</h1>
-    <div class="dia" id="a-hoje"></div>
+    <div><h1>Painel de Controle</h1><div class="dia" id="a-hoje"></div></div>
+    <div class="acoes-top">
+      <button id="a-atual">Atualizar</button>
+      <button id="a-mail">Enviar por e-mail</button>
+      <button id="a-xlsx" class="pri">Baixar Excel</button>
+      ${usaApi ? '<button id="a-sair">Sair</button>' : ''}
+    </div>
   </div>
-  <div class="row acoes-top">
-    <p class="muted small" id="a-sub" style="flex:3 1 300px;margin:0"></p>
-    <button id="a-atual" style="flex:0 1 auto">Atualizar</button>
-    <button id="a-xlsx" class="pri" style="flex:0 1 auto">Baixar Excel</button>
-    <button id="a-mail" style="flex:0 1 auto">Enviar por e-mail</button>
-    ${usaApi ? '<button id="a-sair" style="flex:0 1 auto">Sair</button>' : ''}
-  </div>
+  <p class="muted small" id="a-sub"></p>
   <div class="kpis" id="a-kpis"></div>
   <div class="card row filtros">
     <div><label for="a-data">Data do inventário</label><select id="a-data"></select></div>
@@ -845,7 +844,7 @@ function dialogoEmail(lista) {
 }
 
 /* ---------- início ---------- */
-$('#brand').textContent = CFG.EMPRESA || 'Inventário Alvoar';
+$('#brand-nome').textContent = CFG.EMPRESA || 'Inventário Alvoar';
 // Abre a tela na hora; a lista de produtos chega depois e atualiza a descrição
 rota();
 carregarProdutos().then(() => { const m = document.getElementById('f-mat'); if (m && m.value) m.dispatchEvent(new Event('input')); });
