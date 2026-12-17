@@ -10,8 +10,8 @@ Hoje, os dois conferentes contam os dois armazéns (FRIO e SECO) e anotam em fol
 
 | Quem | Onde | O que faz |
 |---|---|---|
-| Conferente 1 e Conferente 2 | Celular, pelo navegador (`#conferente-1`, `#conferente-2`) | Escolhe o armazém e anota código, caixas, unidades avulsas e validade. Vê na hora a descrição e a criticidade. Envia para a analista e pode exportar a própria contagem para Excel. |
-| Analista de inventário | Computador (`#analista`) | Recebe todas as linhas com data, filtra por data, armazém, conferente e criticidade. Baixa o Excel e monta o e-mail com o resumo. |
+| Conferente 1 e Conferente 2 | Celular, pelo navegador (`#conferente-1`, `#conferente-2`) | Anota no mesmo formato da folha: Página, Nº, Código, Palete, Caixas, Unid. e Data (24-1). Na aba **Exportar**, envia direto para a analista ou gera o arquivo da contagem (Excel) para compartilhar. |
+| Analista de inventário | Computador (`#analista`) | **Painel de Controle**: Pág, Nº, Produto, Descrição, Palete, Caixas, Unid., Total, Válido até e Dias p/ vencer com cores. Na aba **Importar**, carrega os arquivos dos conferentes (sem duplicar). Baixa o Excel e monta o e-mail. |
 
 ### Regras principais
 
@@ -28,7 +28,7 @@ Hoje, os dois conferentes contam os dois armazéns (FRIO e SECO) e anotam em fol
   | OK | 35% ou mais |
 
   Um produto sem vida útil cadastrada usa os dias: até 15 dias é crítico e até 45 dias é atenção.
-- **Quantidade total:** caixas × unidades por caixa + unidades avulsas. Sem a quantidade de unidades por caixa no cadastro, o total aparece como `?` quando as duas colunas estão preenchidas.
+- **Total em unidades:** palete × un/palete + caixas × un/caixa + unidades. Sem o fator no cadastro de produtos, o total aparece como `?`.
 
 ### Excel exportado pela analista
 

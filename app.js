@@ -1,7 +1,9 @@
-/* Sistema de contagem de inventário
-   - Conferentes: anotam material, quantidades e validade pelo celular e enviam.
-   - Analista: recebe tudo com data e criticidade, filtra e exporta (Excel / e-mail).
-   Banco: Supabase (quando configurado em config.js) ou modo demonstração (localStorage). */
+/* Inventário Alvoar
+   - Conferentes: anotam no celular no mesmo formato da folha (Pág, Nº, código, palete, caixas, unidades, data),
+     enviam para o banco ou exportam um arquivo.
+   - Analista: Painel de Controle (total em unidades, válido até, dias para vencer), importa arquivos
+     dos conferentes e exporta Excel.
+   Banco: API no Render + Neon (config.js > API_URL) ou modo demonstração (localStorage). */
 {
 const CFG = window.INV_CONFIG || {};
 const $ = s => document.querySelector(s);
@@ -11,9 +13,11 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+const uid = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2));
 let toastT;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2800); }
+const num = v => { if (v === '' || v == null) return null; const n = Number(String(v).replace(',', '.')); return isNaN(n) ? null : n; };
+const fmtN = n => n == null ? '' : Number(n).toLocaleString('pt-BR');
 
 /* ---------- datas ---------- */
 const pad = n => String(n).padStart(2, '0');
@@ -22,29 +26,36 @@ const hoje = () => isoLocal(new Date());
 const dUTC = iso => { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d); };
 const diasEntre = (a, b) => Math.round((dUTC(b) - dUTC(a)) / 864e5);
 const fmtBR = iso => iso ? iso.split('-').reverse().join('/') : '';
-const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
-const fmtExtenso = iso => { if (!iso) return ''; const [y, m, d] = iso.split('-'); return `${Number(d)}-${MESES.at(Number(m) - 1)}-${y.slice(2)}`; };
+const fmtCurta = iso => { if (!iso) return ''; const [y, m, d] = iso.split('-'); return `${Number(d)}/${Number(m)}/${y.slice(2)}`; };
 const fmtHora = ts => { if (!ts) return ''; const d = new Date(ts); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
-// Aceita "1512", "15/12", "15/12/26", "15122026". Sem ano: usa o ano da contagem e,
-// se a data ficar mais de 60 dias no passado, passa para o ano seguinte.
-function parseValidade(txt, refIso) {
-  const dg = String(txt || '').replace(/\D/g, '');
-  if (![4, 6, 8].includes(dg.length)) return null;
-  const d = +dg.slice(0, 2), m = +dg.slice(2, 4);
-  let y = dg.length === 4 ? +refIso.slice(0, 4) : dg.length === 6 ? 2000 + +dg.slice(4, 6) : +dg.slice(4, 8);
-  const ok = (yy) => { const dt = new Date(Date.UTC(yy, m - 1, d)); return dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d; };
-  if (m < 1 || m > 12 || !ok(y)) return null;
+// Data como se escreve na folha: "24-1", "05-2", "24/01", "24/1/27", "2401", "240127".
+// Sem ano: usa o ano da contagem; se ficar mais de 60 dias no passado, vai para o ano seguinte.
+function parseData(txt, refIso) {
+  const s = String(txt || '').trim();
+  if (!s) return null;
+  let d, m, y = null;
+  if (/\D/.test(s)) {
+    const p = s.split(/\D+/).filter(Boolean);
+    if (p.length < 2 || p.length > 3) return null;
+    d = +p[0]; m = +p[1]; if (p[2]) y = p[2].length === 2 ? 2000 + +p[2] : +p[2];
+  } else {
+    if (![4, 6, 8].includes(s.length)) return null;
+    d = +s.slice(0, 2); m = +s.slice(2, 4); if (s.length === 6) y = 2000 + +s.slice(4, 6); if (s.length === 8) y = +s.slice(4, 8);
+  }
+  const ok = yy => { const dt = new Date(Date.UTC(yy, m - 1, d)); return m >= 1 && m <= 12 && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d; };
+  const semAno = y == null; if (semAno) y = +refIso.slice(0, 4);
+  if (!ok(y)) return null;
   let iso = `${y}-${pad(m)}-${pad(d)}`;
-  if (dg.length === 4 && diasEntre(refIso, iso) < -60 && ok(y + 1)) iso = `${y + 1}-${pad(m)}-${pad(d)}`;
+  if (semAno && diasEntre(refIso, iso) < -60 && ok(y + 1)) iso = `${y + 1}-${pad(m)}-${pad(d)}`;
   return iso;
 }
 
-/* ---------- criticidade ---------- */
-const cfgAnalista = () => Object.assign({ critico: 20, atencao: 35, centro: '', depFRIO: '', depSECO: '', email: '' }, LS.get('inv.cfg', {}));
+/* ---------- criticidade e total ---------- */
+const cfgAnalista = () => Object.assign({ critico: 20, atencao: 35, diasCritico: 15, diasAtencao: 45, centro: '', depFRIO: '', depSECO: '', email: '' }, LS.get('inv.cfg', {}));
 const NIVEL_TXT = { vencido: 'Vencido', critico: 'Crítico', atencao: 'Atenção', ok: 'OK' };
 function criticidade(validade, prod, refIso) {
-  if (!validade) return { dias: null, pct: null, nivel: 'ok' };
+  if (!validade) return { dias: null, pct: null, nivel: null };
   const c = cfgAnalista();
   const dias = diasEntre(refIso || hoje(), validade);
   const vu = Number(prod?.vida_util_dias) || 0;
@@ -52,31 +63,37 @@ function criticidade(validade, prod, refIso) {
   let nivel;
   if (dias < 0) nivel = 'vencido';
   else if (pct != null) nivel = pct * 100 < c.critico ? 'critico' : pct * 100 < c.atencao ? 'atencao' : 'ok';
-  else nivel = dias <= 15 ? 'critico' : dias <= 45 ? 'atencao' : 'ok';
+  else nivel = dias <= c.diasCritico ? 'critico' : dias <= c.diasAtencao ? 'atencao' : 'ok';
   return { dias, pct, nivel };
 }
-const badge = n => `<span class="badge n-${n}">${NIVEL_TXT[n]}</span>`;
-function qtdTotal(r, prod) {
-  const cx = Number(r.qtd_caixas) || 0, un = Number(r.qtd_unidades) || 0, upc = Number(prod?.un_por_caixa) || 0;
-  if (upc) return cx * upc + un;
-  if (cx && un) return null; // precisa de unidades por caixa para somar
-  return cx || un;
+const badge = n => n ? `<span class="badge n-${n}">${NIVEL_TXT[n]}</span>` : '';
+// Total em unidades = palete × un/palete + caixas × un/caixa + unidades. Sem o fator cadastrado, não soma.
+function qtdTotal(r, p) {
+  const pal = Number(r.qtd_paletes) || 0, cx = Number(r.qtd_caixas) || 0, un = Number(r.qtd_unidades) || 0;
+  const upp = Number(p?.un_por_palete) || 0, upc = Number(p?.un_por_caixa) || 0;
+  if ((pal && !upp) || (cx && !upc)) return null;
+  return pal * upp + cx * upc + un;
 }
 
-/* ---------- produtos de exemplo (modo demonstração) ----------
-   Vida útil estimada a partir da planilha de criticidade enviada. Ajuste no painel da analista. */
+/* ---------- produtos de exemplo (modo demonstração e modelo de cadastro) ----------
+   Unidades por caixa/palete tiradas do Painel de Controle da analista. Vida útil em branco: a cor usa os dias. */
 const DEMO_PRODUTOS = [
-  ['402625', 'IOG INT GOIABA BETA KIDS MERENDINHA 100G', 'FRIO', 55], ['402233', 'IOG GARR PARC DESN F VERMELHAS BETA 170G', 'FRIO', 55],
-  ['402641', 'IOGURTE PARC DESN TRADICIONAL 900G', 'FRIO', 55], ['401416', 'IOG GARR PARC DESN AMEIXA BETA 900G', 'FRIO', 55],
-  ['402640', 'BL FERMENTADA BANANA/MACA BAT GUT 900G', 'FRIO', 55], ['401414', 'IOG GARR PARC DESN MORANGO BETA 900G', 'FRIO', 55],
-  ['402843', 'YOBEM TRIPLO ZERO MORANGO 1150G', 'FRIO', 55], ['401817', 'IOG COM PREP DE MORANGO ECONOMICA 1350G', 'FRIO', 55],
-  ['402683', 'IOG SEMI MORANG C/BANANA PROT YOBEM 170G', 'FRIO', 55], ['401059', 'LEITE UHT SEMI EDGE BETA 1L', 'SECO', 120],
-  ['400020', 'LEITE UHT INT BETA 1L', 'SECO', 120], ['402490', 'LEITE EM PO INTEGRAL BETANIA 750G', 'SECO', 360],
-  ['600684', 'CREME CULINARIO EMBARE 200G', 'SECO', 360], ['400108', 'LEITE EM PO BETA 200G FD 10KG', 'SECO', 360],
-  ['600594', 'DOCE LEITE PASTOSO CAMPONESA 300G', 'SECO', 300], ['600591', 'DOCE LEITE TABLETE CAMPONESA 200G', 'SECO', 300],
-  ['402451', 'LEITE EM PO CAMPONESA 200G', 'SECO', 365], ['600589', 'LEITE EM PO INST CAMPONESA 200G', 'SECO', 365],
-  ['600593', 'LEITE EM PO INST CAMPONESA 1000G', 'SECO', 365]
-].map(([codigo, descricao, armazem, vida_util_dias]) => ({ codigo, descricao, armazem, vida_util_dias, un_por_caixa: null }));
+  ['402670', 'IOG SEMI NATURAL PROT YOBEM POTE 170G', 'FRIO', 12, null], ['401860', 'IOG DESNATADO MORANGO 170G', 'FRIO', 20, null],
+  ['400090', 'COALHADA LIGHT BETA 140G', 'FRIO', 24, null], ['402663', 'PEC 2 UNI COALHADA INT SAB BAN/CAN 280G', 'FRIO', 12, null],
+  ['402623', 'IOG INT UVA BETANIA KIDS MERENDINHA 100G', 'FRIO', 12, null], ['401582', 'LEITE FERM DESN ADOCADO BET 170G', 'FRIO', 24, 3840],
+  ['402233', 'IOG GARR PARC DESN F VERMELHAS BETA 170G', 'FRIO', 24, 3840], ['402574', 'IOGURTE POUCH PROT YOBEM 160G', 'FRIO', 10, null],
+  ['402625', 'IOG INT GOIABA BETA KIDS MERENDINHA 100G', 'FRIO', 12, null], ['402575', 'IOGURTE GARR PROT YOBEM 250ML', 'FRIO', 20, null],
+  ['402240', 'IOG GARR PARC DESN AMEIXA BETA 170G', 'FRIO', null, null], ['401843', 'YOBEM TRIPLO ZERO AMEIXA 170G', 'FRIO', null, null],
+  ['402641', 'IOGURTE PARC DESN TRADICIONAL 900G', 'FRIO', null, null], ['401416', 'IOG GARR PARC DESN AMEIXA BETA 900G', 'FRIO', null, null],
+  ['402640', 'BL FERMENTADA BANANA/MACA BAT GUT 900G', 'FRIO', null, null], ['401414', 'IOG GARR PARC DESN MORANGO BETA 900G', 'FRIO', null, null],
+  ['402843', 'YOBEM TRIPLO ZERO MORANGO 1150G', 'FRIO', null, null], ['401817', 'IOG COM PREP DE MORANGO ECONOMICA 1350G', 'FRIO', null, null],
+  ['402683', 'IOG SEMI MORANG C/BANANA PROT YOBEM 170G', 'FRIO', null, null], ['401059', 'LEITE UHT SEMI EDGE BETA 1L', 'SECO', null, null],
+  ['400020', 'LEITE UHT INT BETA 1L', 'SECO', null, null], ['402490', 'LEITE EM PO INTEGRAL BETANIA 750G', 'SECO', null, null],
+  ['600684', 'CREME CULINARIO EMBARE 200G', 'SECO', null, null], ['400108', 'LEITE EM PO BETA 200G FD 10KG', 'SECO', null, null],
+  ['600594', 'DOCE LEITE PASTOSO CAMPONESA 300G', 'SECO', null, null], ['600591', 'DOCE LEITE TABLETE CAMPONESA 200G', 'SECO', null, null],
+  ['402451', 'LEITE EM PO CAMPONESA 200G', 'SECO', null, null], ['600589', 'LEITE EM PO INST CAMPONESA 200G', 'SECO', null, null],
+  ['600593', 'LEITE EM PO INST CAMPONESA 1000G', 'SECO', null, null]
+].map(([codigo, descricao, armazem, un_por_caixa, un_por_palete]) => ({ codigo, descricao, armazem, vida_util_dias: null, un_por_caixa, un_por_palete }));
 
 /* ---------- camada de dados ---------- */
 // Com API_URL em config.js, os dados vão para a API (banco Neon). Sem ela, modo demonstração.
@@ -102,13 +119,13 @@ const DB = usaApi ? {
   contagens: () => api('/api/contagens'),
   excluir: id => api('/api/contagens/' + encodeURIComponent(id), { method: 'DELETE' }),
   async sessao() { if (!LS.get('inv.token', '')) return null; try { await api('/api/sessao'); return { ok: true }; } catch { return null; } },
-  async entrar(_email, senha) { const r = await api('/api/login', { method: 'POST', body: JSON.stringify({ senha }) }); LS.set('inv.token', r.token); },
+  async entrar(senha) { const r = await api('/api/login', { method: 'POST', body: JSON.stringify({ senha }) }); LS.set('inv.token', r.token); },
   async sair() { LS.set('inv.token', ''); }
 } : {
-  async produtos() { let p = LS.get('inv.demo.produtos', null); if (!p) { p = DEMO_PRODUTOS; LS.set('inv.demo.produtos', p); } return p; },
-  async salvarProdutos(rows) { const m = new Map((await this.produtos()).map(p => [p.codigo, p])); rows.forEach(r => m.set(r.codigo, { ...m.get(r.codigo), ...r })); LS.set('inv.demo.produtos', [...m.values()].sort((a, b) => a.codigo.localeCompare(b.codigo))); },
-  async enviar(rows) { const all = LS.get('inv.demo.contagens', []); const ids = new Set(all.map(r => r.id)); rows.forEach(r => { if (!ids.has(r.id)) all.push({ ...r, enviado_em: new Date().toISOString() }); }); LS.set('inv.demo.contagens', all); },
-  async contagens() { return LS.get('inv.demo.contagens', []).slice().sort((a, b) => (b.enviado_em || '').localeCompare(a.enviado_em || '')); },
+  async produtos() { let p = LS.get('inv.demo.produtos2', null); if (!p) { p = DEMO_PRODUTOS; LS.set('inv.demo.produtos2', p); } return p; },
+  async salvarProdutos(rows) { const m = new Map((await this.produtos()).map(p => [p.codigo, p])); rows.forEach(r => m.set(r.codigo, { ...m.get(r.codigo), ...r })); LS.set('inv.demo.produtos2', [...m.values()].sort((a, b) => a.codigo.localeCompare(b.codigo))); },
+  async enviar(rows) { const all = LS.get('inv.demo.contagens', []); const ids = new Set(all.map(r => r.id)); let novos = 0; rows.forEach(r => { if (!ids.has(r.id)) { all.push({ ...r, enviado_em: new Date().toISOString() }); novos++; } }); LS.set('inv.demo.contagens', all); return { recebidos: rows.length, novos }; },
+  async contagens() { return LS.get('inv.demo.contagens', []).slice(); },
   async excluir(id) { LS.set('inv.demo.contagens', LS.get('inv.demo.contagens', []).filter(r => r.id !== id)); },
   async sessao() { return { demo: true }; }, async entrar() {}, async sair() {}
 };
@@ -117,10 +134,10 @@ $('#mode').textContent = usaApi ? 'Conectado ao banco de dados' : 'Modo demonstr
 let PRODUTOS = new Map((LS.get('inv.cache.produtos', []) || []).map(p => [String(p.codigo), p]));
 async function carregarProdutos() {
   try { const lst = await DB.produtos(); PRODUTOS = new Map(lst.map(p => [String(p.codigo), p])); LS.set('inv.cache.produtos', lst); }
-  catch (e) { if (!PRODUTOS.size) { const lst = LS.get('inv.cache.produtos', []); PRODUTOS = new Map(lst.map(p => [String(p.codigo), p])); } }
+  catch (e) { /* segue com a última lista guardada */ }
 }
 
-/* ---------- roteamento (#conferente-1, #conferente-2, #analista) ---------- */
+/* ---------- roteamento ---------- */
 let timer;
 function rota() {
   clearInterval(timer);
@@ -135,10 +152,10 @@ addEventListener('hashchange', rota);
 function telaInicio() {
   $('#who').textContent = '';
   app.innerHTML = `<h1>Quem vai usar?</h1>
-  <p class="muted">Conferentes anotam a contagem no celular. A analista recebe tudo com data e criticidade.</p>
+  <p class="muted">Conferentes anotam a contagem no celular. A analista recebe tudo no Painel de Controle.</p>
   <div class="grid roles">
-    ${(CFG.CONFERENTES || []).map((c, i) => `<a href="#conferente-${i + 1}"><b>${esc(c)}</b><span class="muted">Anotar contagem e validade</span></a>`).join('')}
-    <a href="#analista"><b>Analista de inventário</b><span class="muted">Receber contagens, criticidade e exportar</span></a>
+    ${(CFG.CONFERENTES || []).map((c, i) => `<a href="#conferente-${i + 1}"><b>${esc(c)}</b><span class="muted">Anotar contagem e exportar</span></a>`).join('')}
+    <a href="#analista"><b>Analista de inventário</b><span class="muted">Painel de Controle e importação</span></a>
   </div>`;
 }
 
@@ -147,126 +164,169 @@ function telaConferente(n) {
   const nome = CFG.CONFERENTES[n - 1];
   const kFila = `inv.fila.${n}`, kPref = `inv.pref.${n}`;
   let fila = LS.get(kFila, []);
-  const pref = Object.assign({ armazem: CFG.ARMAZENS?.[0] || 'FRIO', data: hoje() }, LS.get(kPref, {}));
+  const pref = Object.assign({ armazem: CFG.ARMAZENS?.[0] || 'FRIO', data: hoje(), pagina: 1, aba: 'contagem' }, LS.get(kPref, {}));
   let editando = null;
   $('#who').textContent = nome;
+  const salvaPref = () => LS.set(kPref, pref);
+  const salvaFila = () => LS.set(kFila, fila);
+  const daPagina = () => fila.filter(r => r.inventario_data === pref.data && Number(r.pagina) === Number(pref.pagina)).sort((a, b) => a.numero - b.numero);
+  const proximoNumero = () => daPagina().reduce((mx, r) => Math.max(mx, Number(r.numero) || 0), 0) + 1;
 
   app.innerHTML = `
-  <div class="card">
+  <div class="card cab">
     <div class="row">
       <div><label>Armazém</label><div class="seg" id="c-arm">${(CFG.ARMAZENS || []).map(a => `<button type="button" data-a="${esc(a)}">${esc(a)}</button>`).join('')}</div></div>
       <div><label for="c-data">Data do inventário</label><input type="date" id="c-data"></div>
+      <div class="pag"><label for="c-pag">Página</label><div class="passo"><button type="button" id="c-pmenos" aria-label="Página anterior">−</button><input id="c-pag" inputmode="numeric"><button type="button" id="c-pmais" aria-label="Próxima página">+</button></div></div>
     </div>
   </div>
-  <form class="card" id="c-form" autocomplete="off">
-    <div class="big"><label for="f-mat">Código do material</label><input id="f-mat" inputmode="numeric" placeholder="Ex.: 402625" required></div>
-    <div class="hint" id="f-desc"></div>
-    <div id="f-novo" hidden><label for="f-novodesc">Item novo: descrição</label><input id="f-novodesc" placeholder="Descreva o produto"></div>
-    <div class="row" style="margin-top:8px">
-      <div class="big"><label for="f-cx">Caixas</label><input id="f-cx" inputmode="decimal" placeholder="0"></div>
-      <div class="big"><label for="f-un">Unidades avulsas</label><input id="f-un" inputmode="decimal" placeholder="0"></div>
-    </div>
-    <div class="big" style="margin-top:8px"><label for="f-val">Validade (dd/mm ou dd/mm/aa)</label><input id="f-val" inputmode="numeric" placeholder="15/12"></div>
-    <div class="hint" id="f-valhint"></div>
-    <div style="margin-top:8px"><label for="f-obs">Observação (opcional)</label><input id="f-obs" placeholder="Ex.: avaria, lote, posição"></div>
-    <button class="pri wide" id="f-add" style="margin-top:12px">Adicionar item</button>
-  </form>
-  <div class="card">
-    <div class="row" style="align-items:center"><h2 style="margin:0">Itens anotados</h2><span class="muted small" id="c-cont" style="text-align:right"></span></div>
-    <ul class="list" id="c-lista"></ul>
-  </div>
-  <div class="sticky-actions">
-    <button class="pri" id="c-enviar">Enviar para a analista</button>
-    <button id="c-exp">Exportar Excel</button>
-    <button id="c-copiar">Copiar lista</button>
-  </div>`;
+  <div class="tabs" role="tablist"><button role="tab" data-aba="contagem">Contagem</button><button role="tab" data-aba="exportar">Exportar</button></div>
+  <div id="c-corpo"></div>`;
 
   const segs = [...app.querySelectorAll('#c-arm button')];
-  const setArm = a => { pref.armazem = a; segs.forEach(b => b.setAttribute('aria-pressed', b.dataset.a === a)); LS.set(kPref, pref); };
+  const setArm = a => { pref.armazem = a; segs.forEach(b => b.setAttribute('aria-pressed', b.dataset.a === a)); salvaPref(); };
   segs.forEach(b => b.onclick = () => setArm(b.dataset.a)); setArm(pref.armazem);
-  const fData = $('#c-data'); fData.value = pref.data; fData.onchange = () => { pref.data = fData.value || hoje(); LS.set(kPref, pref); atualizaVal(); };
+  const fData = $('#c-data'); fData.value = pref.data; fData.onchange = () => { pref.data = fData.value || hoje(); salvaPref(); desenhaAba(); };
+  const fPag = $('#c-pag'); fPag.value = pref.pagina;
+  const setPag = p => { pref.pagina = Math.max(1, Number(p) || 1); fPag.value = pref.pagina; salvaPref(); editando = null; desenhaAba(); };
+  fPag.onchange = () => setPag(fPag.value); $('#c-pmenos').onclick = () => setPag(pref.pagina - 1); $('#c-pmais').onclick = () => setPag(pref.pagina + 1);
+  app.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { pref.aba = b.dataset.aba; salvaPref(); desenhaAba(); });
 
-  const fMat = $('#f-mat'), fCx = $('#f-cx'), fUn = $('#f-un'), fVal = $('#f-val'), fObs = $('#f-obs'), fNovo = $('#f-novodesc');
-  function atualizaMat() {
-    const p = PRODUTOS.get(fMat.value.trim());
-    $('#f-desc').innerHTML = !fMat.value.trim() ? '' : p ? `<b>${esc(p.descricao)}</b> <span class="muted">· ${esc(p.armazem || '')}</span>` : '<span class="muted">Código não está no cadastro. Será enviado como item novo.</span>';
-    $('#f-novo').hidden = !fMat.value.trim() || !!p;
-    atualizaVal();
+  function desenhaAba() {
+    app.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.aba === pref.aba));
+    if (pref.aba === 'exportar') abaExportar(); else abaContagem();
   }
-  function atualizaVal() {
-    const iso = parseValidade(fVal.value, pref.data);
-    if (!fVal.value.trim()) { $('#f-valhint').innerHTML = ''; return; }
-    if (!iso) { $('#f-valhint').innerHTML = '<span class="muted">Data incompleta ou inválida</span>'; return; }
-    const c = criticidade(iso, PRODUTOS.get(fMat.value.trim()), pref.data);
-    $('#f-valhint').innerHTML = `${fmtBR(iso)} · ${c.dias} dias ${badge(c.nivel)}`;
-  }
-  fMat.oninput = atualizaMat;
-  fVal.oninput = () => { const dg = fVal.value.replace(/\D/g, ''); if (/^\d+$/.test(fVal.value) && dg.length >= 3) fVal.value = dg.slice(0, 2) + '/' + dg.slice(2, 4) + (dg.length > 4 ? '/' + dg.slice(4, 8) : ''); atualizaVal(); };
 
-  $('#c-form').onsubmit = e => {
-    e.preventDefault();
-    const mat = fMat.value.trim().replace(/\s+/g, '');
-    const cx = fCx.value.trim().replace(',', '.'), un = fUn.value.trim().replace(',', '.');
-    const val = fVal.value.trim() ? parseValidade(fVal.value, pref.data) : null;
-    if (!mat) return fMat.focus();
-    if (!cx && !un) { toast('Informe caixas ou unidades'); return fCx.focus(); }
-    if ((cx && isNaN(+cx)) || (un && isNaN(+un))) { toast('Quantidade inválida'); return fCx.focus(); }
-    if (fVal.value.trim() && !val) { toast('Validade inválida'); return fVal.focus(); }
-    const p = PRODUTOS.get(mat);
-    const item = {
-      id: editando?.id || uid(), inventario_data: pref.data, conferente: nome, armazem: pref.armazem,
-      material: mat, descricao: p?.descricao || fNovo.value.trim() || null, item_novo: !p,
-      qtd_caixas: cx ? +cx : null, qtd_unidades: un ? +un : null, validade: val, obs: fObs.value.trim() || null,
-      anotado_em: editando?.anotado_em || new Date().toISOString(), status: 'pendente'
-    };
-    if (editando) fila = fila.map(r => r.id === editando.id ? item : r); else fila.unshift(item);
-    editando = null; $('#f-add').textContent = 'Adicionar item';
-    LS.set(kFila, fila); desenha();
-    [fMat, fCx, fUn, fVal, fObs, fNovo].forEach(i => i.value = ''); atualizaMat(); fMat.focus();
-    toast('Item anotado');
-  };
-  fVal.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#f-add').click(); } });
-
-  function desenha() {
-    const pend = fila.filter(r => r.status === 'pendente').length;
-    $('#c-cont').textContent = `${fila.length} itens · ${pend} para enviar`;
-    $('#c-enviar').textContent = pend ? `Enviar para a analista (${pend})` : 'Tudo enviado';
-    $('#c-enviar').disabled = !pend;
-    $('#c-lista').innerHTML = fila.length ? fila.map(r => {
-      const c = criticidade(r.validade, PRODUTOS.get(r.material), r.inventario_data);
-      return `<li><div><div class="t">${esc(r.material)} · ${esc(r.descricao || 'Item novo')}</div>
-        <div class="small muted">${esc(r.armazem)} · ${r.qtd_caixas ?? 0} cx · ${r.qtd_unidades ?? 0} un · ${r.validade ? 'val. ' + fmtBR(r.validade) : 'sem validade'} ${r.validade ? badge(c.nivel) : ''}${r.obs ? ' · ' + esc(r.obs) : ''}</div></div>
-        <div class="acts">${r.status === 'pendente' ? `<button data-ed="${esc(r.id)}">Editar</button><button data-del="${esc(r.id)}">Excluir</button>` : '<span class="small muted">Enviado</span>'}</div></li>`;
-    }).join('') : '<li class="muted">Nenhum item ainda. Digite o código do material para começar.</li>';
-  }
-  $('#c-lista').onclick = e => {
-    const ed = e.target.dataset.ed, del = e.target.dataset.del;
-    if (del) { fila = fila.filter(r => r.id !== del); LS.set(kFila, fila); desenha(); }
-    if (ed) {
-      const r = fila.find(x => x.id === ed); editando = r;
-      fMat.value = r.material; fCx.value = r.qtd_caixas ?? ''; fUn.value = r.qtd_unidades ?? ''; fVal.value = fmtBR(r.validade); fObs.value = r.obs || ''; fNovo.value = r.item_novo ? r.descricao || '' : '';
-      atualizaMat(); $('#f-add').textContent = 'Salvar alteração'; fMat.focus(); scrollTo({ top: 0, behavior: 'smooth' });
+  /* ---- aba Contagem: mesmo formato da folha ---- */
+  function abaContagem() {
+    $('#c-corpo').innerHTML = `
+    <form class="card folha" id="c-form" autocomplete="off">
+      <div class="row">
+        <div class="nro"><label for="f-num">Nº</label><input id="f-num" inputmode="numeric"></div>
+        <div class="big cod"><label for="f-mat">Código</label><input id="f-mat" inputmode="numeric" placeholder="402670" required></div>
+      </div>
+      <div class="hint" id="f-desc"></div>
+      <div id="f-novo" hidden><label for="f-novodesc">Item novo: descrição</label><input id="f-novodesc" placeholder="Descreva o produto"></div>
+      <div class="qtd">
+        <div><label for="f-pal">Palete</label><input id="f-pal" inputmode="decimal" placeholder="0"></div>
+        <div><label for="f-cx">Caixas</label><input id="f-cx" inputmode="decimal" placeholder="0"></div>
+        <div><label for="f-un">Unid.</label><input id="f-un" inputmode="decimal" placeholder="0"></div>
+        <div><label>Total</label><output id="f-tot" class="tot-box">0</output></div>
+      </div>
+      <div class="big" style="margin-top:8px"><label for="f-val">Data (válido até) — como na folha: 24-1</label><input id="f-val" inputmode="numeric" placeholder="24-1"></div>
+      <div class="hint" id="f-valhint"></div>
+      <details class="obs"><summary>Observação</summary><input id="f-obs" placeholder="Ex.: avaria, lote, posição"></details>
+      <div class="row" style="margin-top:10px"><button class="pri" id="f-add" style="flex:3 1 200px">Adicionar linha</button><button type="button" id="f-cancel" hidden style="flex:1 1 90px">Cancelar</button><button type="button" id="f-del" hidden style="flex:1 1 90px">Excluir</button></div>
+    </form>
+    <div class="card">
+      <div class="row" style="align-items:center"><h2 style="margin:0">Página ${esc(pref.pagina)}</h2><span class="muted small" id="c-cont" style="text-align:right"></span></div>
+      <div class="scroll"><table class="tfolha"><thead><tr><th class="num">Nº</th><th>Código</th><th class="num">Palete</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total</th><th>Data</th></tr></thead><tbody id="c-lista"></tbody></table></div>
+      <p class="muted small" style="margin:8px 0 0">Toque numa linha para corrigir.</p>
+    </div>`;
+    const f = id => document.getElementById(id);
+    const fNum = f('f-num'), fMat = f('f-mat'), fPal = f('f-pal'), fCx = f('f-cx'), fUn = f('f-un'), fVal = f('f-val'), fObs = f('f-obs'), fNovo = f('f-novodesc');
+    function limpa() { editando = null; [fMat, fPal, fCx, fUn, fVal, fObs, fNovo].forEach(i => i.value = ''); fNum.value = proximoNumero(); f('f-add').textContent = 'Adicionar linha'; f('f-cancel').hidden = f('f-del').hidden = true; atualizaMat(); atualizaTot(); }
+    function atualizaMat() {
+      const p = PRODUTOS.get(fMat.value.trim());
+      f('f-desc').innerHTML = !fMat.value.trim() ? '' : p ? `<b>${esc(p.descricao)}</b>${p.un_por_caixa ? ` <span class="muted">· ${p.un_por_caixa} un/cx</span>` : ''}` : '<span class="muted">Código não está no cadastro: vai como item novo.</span>';
+      f('f-novo').hidden = !fMat.value.trim() || !!p;
+      atualizaVal();
     }
-  };
-  $('#c-enviar').onclick = async () => {
+    function atualizaVal() {
+      if (!fVal.value.trim()) { f('f-valhint').innerHTML = ''; return; }
+      const iso = parseData(fVal.value, pref.data);
+      if (!iso) { f('f-valhint').innerHTML = '<span class="muted">Data incompleta ou inválida</span>'; return; }
+      const c = criticidade(iso, PRODUTOS.get(fMat.value.trim()), pref.data);
+      f('f-valhint').innerHTML = `${fmtBR(iso)} · ${c.dias} dias ${badge(c.nivel)}`;
+    }
+    function atualizaTot() {
+      const p = PRODUTOS.get(fMat.value.trim()), t = qtdTotal({ qtd_paletes: num(fPal.value), qtd_caixas: num(fCx.value), qtd_unidades: num(fUn.value) }, p);
+      const o = f('f-tot'); o.textContent = t == null ? '?' : fmtN(t); o.title = t == null ? 'Cadastre unidades por caixa/palete deste produto' : 'unidades';
+    }
+    fMat.oninput = () => { atualizaMat(); atualizaTot(); }; fVal.oninput = atualizaVal;
+    [fPal, fCx, fUn].forEach(i => i.oninput = atualizaTot);
+    fVal.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); f('f-add').click(); } });
+    f('f-cancel').onclick = limpa;
+    f('f-del').onclick = () => { if (!editando) return; fila = fila.filter(r => r.id !== editando.id); salvaFila(); toast('Linha excluída'); limpa(); lista(); };
+
+    f('c-form').onsubmit = e => {
+      e.preventDefault();
+      const mat = fMat.value.trim().replace(/\s+/g, '');
+      const pal = num(fPal.value), cx = num(fCx.value), un = num(fUn.value), nro = Number(fNum.value) || proximoNumero();
+      const val = fVal.value.trim() ? parseData(fVal.value, pref.data) : null;
+      if (!mat) return fMat.focus();
+      if (pal == null && cx == null && un == null) { toast('Informe palete, caixas ou unidades'); return fCx.focus(); }
+      if (fVal.value.trim() && !val) { toast('Data inválida. Use dia-mês, ex.: 24-1'); return fVal.focus(); }
+      const repetido = daPagina().find(r => Number(r.numero) === nro && r.id !== editando?.id);
+      if (repetido) { toast(`O Nº ${nro} já existe nesta página`); return fNum.focus(); }
+      const p = PRODUTOS.get(mat);
+      const item = {
+        id: editando?.id || uid(), inventario_data: pref.data, conferente: nome, armazem: pref.armazem,
+        pagina: Number(pref.pagina), numero: nro, material: mat, descricao: p?.descricao || fNovo.value.trim() || null, item_novo: !p,
+        qtd_paletes: pal, qtd_caixas: cx, qtd_unidades: un, validade: val, obs: fObs.value.trim() || null,
+        anotado_em: editando?.anotado_em || new Date().toISOString(), status: 'pendente'
+      };
+      if (editando) fila = fila.map(r => r.id === editando.id ? item : r); else fila.push(item);
+      salvaFila(); toast(editando ? 'Linha corrigida' : `Linha ${nro} anotada`); limpa(); lista(); fMat.focus();
+    };
+
+    function lista() {
+      const rows = daPagina();
+      const pend = fila.filter(r => r.status === 'pendente').length;
+      f('c-cont').textContent = `${rows.length} linhas nesta página · ${pend} para enviar`;
+      f('c-lista').innerHTML = rows.length ? rows.map(r => {
+        const c = criticidade(r.validade, PRODUTOS.get(r.material), r.inventario_data);
+        const sel = editando?.id === r.id ? ' sel' : '';
+        return `<tr data-id="${esc(r.id)}" class="l1${sel}"><td class="num nro">${esc(r.numero)}</td><td class="cod"><b>${esc(r.material)}</b>${r.status === 'enviado' ? ' <span class="enviado" title="Enviado">✓</span>' : ''}</td>
+          <td class="num">${r.qtd_paletes ?? ''}</td><td class="num">${r.qtd_caixas ?? ''}</td><td class="num">${r.qtd_unidades ?? ''}</td><td class="num tot">${(t => t == null ? '?' : fmtN(t))(qtdTotal(r, PRODUTOS.get(r.material)))}</td><td class="dt n-txt-${c.nivel || ''}">${r.validade ? fmtCurta(r.validade) : ''}</td></tr>
+          <tr data-id="${esc(r.id)}" class="l2${sel}"><td></td><td colspan="6" class="small muted">${esc(r.descricao || 'Item novo')}</td></tr>`;
+      }).join('') : '<tr><td colspan="7" class="muted">Nenhuma linha nesta página ainda.</td></tr>';
+      f('c-lista').querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => {
+        const r = fila.find(x => x.id === tr.dataset.id); editando = r;
+        fNum.value = r.numero; fMat.value = r.material; fPal.value = r.qtd_paletes ?? ''; fCx.value = r.qtd_caixas ?? ''; fUn.value = r.qtd_unidades ?? '';
+        fVal.value = r.validade ? fmtCurta(r.validade) : ''; fObs.value = r.obs || ''; fNovo.value = r.item_novo ? r.descricao || '' : '';
+        f('f-add').textContent = `Salvar linha ${r.numero}`; f('f-cancel').hidden = f('f-del').hidden = false; atualizaMat(); atualizaTot(); lista();
+        scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    }
+    limpa(); lista(); fMat.focus();
+  }
+
+  /* ---- aba Exportar ---- */
+  function abaExportar() {
+    const doDia = fila.filter(r => r.inventario_data === pref.data);
     const pend = fila.filter(r => r.status === 'pendente');
-    if (!pend.length) return;
-    const btn = $('#c-enviar'); btn.disabled = true; btn.textContent = 'Enviando…';
-    try {
-      await DB.enviar(pend.map(({ status, ...r }) => r));
-      const ids = new Set(pend.map(r => r.id));
-      fila = fila.map(r => ids.has(r.id) ? { ...r, status: 'enviado' } : r); LS.set(kFila, fila);
-      toast(`${pend.length} itens enviados para a analista`);
-    } catch (err) { console.error(err); toast('Não foi possível enviar. Os itens continuam salvos no celular; tente de novo.'); }
-    desenha();
-  };
-  $('#c-exp').onclick = () => exportarExcel(fila, `Contagem ${nome} ${fmtBR(pref.data).replace(/\//g, '-')}`, true);
-  $('#c-copiar').onclick = async () => {
-    const txt = [`${nome} · ${fmtBR(pref.data)}`, 'Armazém;Material;Descrição;Caixas;Unidades;Validade;Obs']
-      .concat(fila.map(r => [r.armazem, r.material, r.descricao || '', r.qtd_caixas ?? '', r.qtd_unidades ?? '', fmtBR(r.validade), r.obs || ''].join(';'))).join('\n');
-    try { await navigator.clipboard.writeText(txt); toast('Lista copiada'); } catch { toast('Não foi possível copiar'); }
-  };
-  desenha(); atualizaMat(); fMat.focus();
+    const paginas = [...new Set(doDia.map(r => r.pagina))].sort((a, b) => a - b);
+    $('#c-corpo').innerHTML = `
+    <div class="card">
+      <h2 style="margin-top:0">Contagem de ${fmtBR(pref.data)}</h2>
+      <div class="kpis"><div class="kpi"><b>${doDia.length}</b><span>linhas</span></div><div class="kpi"><b>${paginas.length}</b><span>páginas${paginas.length ? ' (' + paginas.join(', ') + ')' : ''}</span></div><div class="kpi"><b>${pend.length}</b><span>ainda não enviadas</span></div></div>
+    </div>
+    <div class="card acoes">
+      <button class="pri wide" id="e-enviar" ${pend.length ? '' : 'disabled'}>${pend.length ? `Enviar direto para a analista (${pend.length})` : 'Tudo já foi enviado'}</button>
+      <p class="muted small">Vai direto para o Painel de Controle, pela internet.</p>
+      <button class="wide" id="e-arquivo" ${doDia.length ? '' : 'disabled'}>Baixar arquivo da contagem (Excel)</button>
+      <button class="wide" id="e-share" ${doDia.length ? '' : 'disabled'} hidden>Compartilhar arquivo (WhatsApp, e-mail…)</button>
+      <p class="muted small">A analista importa este arquivo na aba <b>Importar</b> do painel. Linhas repetidas não duplicam.</p>
+      <button class="wide" id="e-copiar" ${doDia.length ? '' : 'disabled'}>Copiar como texto</button>
+    </div>`;
+    const nomeArq = `Contagem ${nome} ${fmtBR(pref.data).replace(/\//g, '-')}`;
+    $('#e-enviar').onclick = async () => {
+      const b = $('#e-enviar'); b.disabled = true; b.textContent = 'Enviando…';
+      try { await DB.enviar(pend.map(({ status, ...r }) => r)); const ids = new Set(pend.map(r => r.id)); fila = fila.map(r => ids.has(r.id) ? { ...r, status: 'enviado' } : r); salvaFila(); toast(`${pend.length} linhas enviadas`); }
+      catch (err) { toast('Não foi possível enviar (' + err.message + '). Os dados continuam no celular; use o arquivo ou tente de novo.'); }
+      abaExportar();
+    };
+    $('#e-arquivo').onclick = async () => { const blob = await arquivoConferente(doDia); if (blob) baixar(blob, nomeArq + '.xlsx'); };
+    const podeShare = !!(navigator.canShare && navigator.canShare({ files: [new File([''], 'x.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })] }));
+    if (podeShare) { $('#e-share').hidden = false; $('#e-share').onclick = async () => { const blob = await arquivoConferente(doDia); if (!blob) return; try { await navigator.share({ files: [new File([blob], nomeArq + '.xlsx', { type: blob.type })], title: nomeArq, text: `${nomeArq} · ${doDia.length} linhas` }); } catch (e) { if (e.name !== 'AbortError') toast('Não foi possível compartilhar'); } }; }
+    $('#e-copiar').onclick = async () => {
+      const txt = [`${nome} · ${pref.armazem} · ${fmtBR(pref.data)}`, 'PÁG;Nº;CÓD;DESCRIÇÃO;PALETE;CAIXAS;UNID;TOTAL;DATA']
+        .concat(doDia.slice().sort((a, b) => a.pagina - b.pagina || a.numero - b.numero).map(r => [r.pagina, r.numero, r.material, r.descricao || '', r.qtd_paletes ?? '', r.qtd_caixas ?? '', r.qtd_unidades ?? '', qtdTotal(r, PRODUTOS.get(r.material)) ?? '', fmtCurta(r.validade)].join(';'))).join('\n');
+      try { await navigator.clipboard.writeText(txt); toast('Texto copiado'); } catch { toast('Não foi possível copiar'); }
+    };
+  }
+  desenhaAba();
 }
 
 /* =================== ANALISTA =================== */
@@ -274,42 +334,49 @@ async function telaAnalista() {
   $('#who').textContent = 'Analista';
   const s = await DB.sessao();
   if (!s) return telaLogin();
-  const f = Object.assign({ data: '', armazem: '', conferente: '', nivel: '', busca: '', aba: 'crit' }, LS.get('inv.filtros', {}));
+  const f = Object.assign({ data: '', armazem: '', conferente: '', nivel: '', busca: '', aba: 'painel', ordem: 'endereco' }, LS.get('inv.filtros', {}));
   let dados = [];
 
   app.innerHTML = `
-  <div class="row" style="align-items:center">
-    <div style="flex:3 1 300px"><h1 id="a-titulo">Contagens recebidas</h1><p class="muted small" id="a-sub"></p></div>
+  <div class="painel-top">
+    <div class="marca"><span class="logo">alvoar</span><span class="sub">lácteos</span></div>
+    <h1>Painel de Controle</h1>
+    <div class="dia" id="a-hoje"></div>
+  </div>
+  <div class="row acoes-top">
+    <p class="muted small" id="a-sub" style="flex:3 1 300px;margin:0"></p>
     <button id="a-atual" style="flex:0 1 auto">Atualizar</button>
     <button id="a-xlsx" class="pri" style="flex:0 1 auto">Baixar Excel</button>
     <button id="a-mail" style="flex:0 1 auto">Enviar por e-mail</button>
     ${usaApi ? '<button id="a-sair" style="flex:0 1 auto">Sair</button>' : ''}
   </div>
   <div class="kpis" id="a-kpis"></div>
-  <div class="card row">
+  <div class="card row filtros">
     <div><label for="a-data">Data do inventário</label><select id="a-data"></select></div>
     <div><label for="a-arm">Armazém</label><select id="a-arm"><option value="">Todos</option>${(CFG.ARMAZENS || []).map(a => `<option>${esc(a)}</option>`).join('')}</select></div>
     <div><label for="a-conf">Conferente</label><select id="a-conf"><option value="">Todos</option>${(CFG.CONFERENTES || []).map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
     <div><label for="a-niv">Criticidade</label><select id="a-niv"><option value="">Todas</option>${Object.entries(NIVEL_TXT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
-    <div style="flex:2 1 200px"><label for="a-busca">Buscar material ou descrição</label><input id="a-busca" type="search"></div>
+    <div><label for="a-ord">Ordenar por</label><select id="a-ord"><option value="endereco">Endereço (Pág / Nº)</option><option value="dias">Dias para vencer</option><option value="produto">Produto</option></select></div>
+    <div style="flex:2 1 200px"><label for="a-busca">Buscar produto ou descrição</label><input id="a-busca" type="search"></div>
   </div>
   <div class="tabs" role="tablist">
-    <button role="tab" data-aba="crit">Criticidade por validade</button>
-    <button role="tab" data-aba="cons">Consolidado por material</button>
+    <button role="tab" data-aba="painel">Painel</button>
+    <button role="tab" data-aba="importar">Importar</button>
+    <button role="tab" data-aba="cons">Consolidado</button>
     <button role="tab" data-aba="prod">Produtos</button>
     <button role="tab" data-aba="cfg">Configurações</button>
   </div>
   <div id="a-corpo"></div>`;
+  { const d = new Date(); $('#a-hoje').textContent = `${d.getDate()}-${['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][d.getMonth()]}-${String(d.getFullYear()).slice(2)}`; }
 
-  const sel = { data: $('#a-data'), armazem: $('#a-arm'), conferente: $('#a-conf'), nivel: $('#a-niv'), busca: $('#a-busca') };
+  const sel = { data: $('#a-data'), armazem: $('#a-arm'), conferente: $('#a-conf'), nivel: $('#a-niv'), ordem: $('#a-ord'), busca: $('#a-busca') };
   Object.entries(sel).forEach(([k, el]) => { el.value = f[k]; el.oninput = () => { f[k] = el.value; LS.set('inv.filtros', f); desenhar(); }; });
   app.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { f.aba = b.dataset.aba; LS.set('inv.filtros', f); desenhar(); });
   $('#a-atual').onclick = () => carregar(true);
   $('#a-xlsx').onclick = () => exportarExcel(filtrados(), nomeArquivo());
   $('#a-mail').onclick = () => dialogoEmail(filtrados());
   if (usaApi) $('#a-sair').onclick = async () => { await DB.sair(); rota(); };
-
-  const nomeArquivo = () => `Inventario ${f.data ? fmtBR(f.data).replace(/\//g, '-') : 'todas as datas'}${f.armazem ? ' ' + f.armazem : ''}`;
+  const nomeArquivo = () => `Painel de Controle ${f.data ? fmtBR(f.data).replace(/\//g, '-') : 'todas as datas'}${f.armazem ? ' ' + f.armazem : ''}`;
 
   function enriquecer(r) {
     const p = PRODUTOS.get(String(r.material));
@@ -317,9 +384,14 @@ async function telaAnalista() {
   }
   function filtrados() {
     const q = f.busca.trim().toLowerCase();
-    return dados.filter(r => (!f.data || r.inventario_data === f.data) && (!f.armazem || r.armazem === f.armazem) && (!f.conferente || r.conferente === f.conferente)
-      && (!f.nivel || r.crit.nivel === f.nivel) && (!q || String(r.material).includes(q) || r.descricao.toLowerCase().includes(q)))
-      .sort((a, b) => (a.crit.dias ?? 1e9) - (b.crit.dias ?? 1e9));
+    const rows = dados.filter(r => (!f.data || r.inventario_data === f.data) && (!f.armazem || r.armazem === f.armazem) && (!f.conferente || r.conferente === f.conferente)
+      && (!f.nivel || r.crit.nivel === f.nivel) && (!q || String(r.material).includes(q) || r.descricao.toLowerCase().includes(q)));
+    const ord = {
+      endereco: (a, b) => String(a.conferente).localeCompare(String(b.conferente)) || (a.pagina || 0) - (b.pagina || 0) || (a.numero || 0) - (b.numero || 0),
+      dias: (a, b) => (a.crit.dias ?? 1e9) - (b.crit.dias ?? 1e9),
+      produto: (a, b) => String(a.material).localeCompare(String(b.material)) || (a.crit.dias ?? 1e9) - (b.crit.dias ?? 1e9)
+    }[f.ordem] || (() => 0);
+    return rows.sort(ord);
   }
   async function carregar(avisar) {
     try {
@@ -332,48 +404,53 @@ async function telaAnalista() {
       sel.data.value = f.data;
       desenhar();
       if (avisar) toast('Dados atualizados');
-    } catch (err) { console.error(err); if (err.status === 401) return telaLogin(); toast('Erro ao buscar os dados: ' + (err.message || err)); }
+    } catch (err) { console.error(err); if (err.status === 401) return telaLogin(); toast('Erro ao buscar os dados: ' + (err.message || err)); desenhar(); }
   }
 
   function desenhar() {
     const rows = filtrados();
     const cnt = n => rows.filter(r => r.crit.nivel === n).length;
-    const ult = (CFG.CONFERENTES || []).map(c => { const r = dados.find(x => x.conferente === c && (!f.data || x.inventario_data === f.data)); return `${esc(c)}: ${r ? fmtHora(r.enviado_em) : 'nada recebido'}`; }).join(' · ');
-    $('#a-sub').innerHTML = `Último envio: ${ult}`;
+    const ult = (CFG.CONFERENTES || []).map(c => { const r = dados.filter(x => x.conferente === c && (!f.data || x.inventario_data === f.data)).sort((a, b) => (b.enviado_em || '').localeCompare(a.enviado_em || ''))[0]; return `${esc(c)}: ${r ? 'recebido ' + fmtHora(r.enviado_em) : 'nada recebido'}`; }).join(' · ');
+    $('#a-sub').innerHTML = ult;
+    const totalUn = rows.reduce((s, r) => s + (r.total || 0), 0);
     $('#a-kpis').innerHTML = [
-      [rows.length, 'linhas de contagem'], [new Set(rows.map(r => r.material)).size, 'materiais diferentes'],
-      [cnt('vencido'), 'vencidos'], [cnt('critico'), 'críticos'], [cnt('atencao'), 'em atenção'], [rows.filter(r => r.item_novo).length, 'itens novos']
+      [rows.length, 'linhas'], [new Set(rows.map(r => r.material)).size, 'produtos'], [fmtN(totalUn), 'unidades no total'],
+      [cnt('vencido'), 'vencidos'], [cnt('critico'), 'críticos'], [cnt('atencao'), 'em atenção']
     ].map(([v, t]) => `<div class="kpi"><b>${v}</b><span>${t}</span></div>`).join('');
     app.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.aba === f.aba));
+    $('.filtros').hidden = f.aba === 'importar' || f.aba === 'prod' || f.aba === 'cfg';
     const corpo = $('#a-corpo');
-    if (f.aba === 'crit') corpo.innerHTML = tabelaCriticidade(rows);
-    if (f.aba === 'cons') corpo.innerHTML = tabelaConsolidado(rows);
+    if (f.aba === 'importar') return abaImportar(corpo);
     if (f.aba === 'prod') return abaProdutos(corpo);
     if (f.aba === 'cfg') return abaConfig(corpo);
+    corpo.innerHTML = f.aba === 'cons' ? tabelaConsolidado(rows) : tabelaPainel(rows);
     corpo.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
-      if (!confirm('Excluir esta linha de contagem? Ela some para todos.')) return;
+      if (!confirm('Excluir esta linha? Ela some do painel para todos.')) return;
       try { await DB.excluir(b.dataset.del); dados = dados.filter(r => r.id !== b.dataset.del); desenhar(); toast('Linha excluída'); } catch (e) { toast('Erro ao excluir: ' + e.message); }
     });
   }
 
-  function tabelaCriticidade(rows) {
-    if (!rows.length) return '<div class="card muted">Nenhuma contagem recebida com esses filtros.</div>';
-    return `<div class="scroll"><table class="stack"><thead><tr><th class="num">Dias</th><th>Validade</th><th>Armazém</th><th>Material</th><th>Descrição</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total</th><th class="num">% vida útil</th><th>Criticidade</th><th>Conferente</th><th>Recebido</th><th></th></tr></thead><tbody>
-    ${rows.map(r => `<tr><td class="num d-${esc(r.armazem)}">${r.crit.dias ?? ''}</td><td>${fmtBR(r.validade)}</td><td>${esc(r.armazem)}</td><td>${esc(r.material)}</td>
-      <td>${esc(r.descricao)}${r.item_novo ? ' <span class="badge n-atencao">novo</span>' : ''}${r.obs ? `<div class="small muted">${esc(r.obs)}</div>` : ''}</td>
-      <td class="num">${r.qtd_caixas ?? ''}</td><td class="num">${r.qtd_unidades ?? ''}</td><td class="num">${r.total ?? '<span title="Cadastre unidades por caixa">?</span>'}</td>
-      <td class="pct">${r.crit.pct != null ? Math.round(r.crit.pct * 100) + '%' : ''}</td><td>${r.validade ? badge(r.crit.nivel) : '<span class="muted small">sem validade</span>'}</td>
-      <td>${esc(r.conferente)}</td><td class="small">${fmtHora(r.enviado_em)}</td><td><button data-del="${esc(r.id)}" title="Excluir linha">Excluir</button></td></tr>`).join('')}
+  function tabelaPainel(rows) {
+    if (!rows.length) return '<div class="card muted">Nenhuma contagem com esses filtros. Os conferentes enviam pelo app ou você importa o arquivo deles na aba Importar.</div>';
+    return `<div class="scroll painel"><table><thead>
+      <tr class="g"><th colspan="2" class="g-end">Endereço</th><th colspan="2">Produto</th><th colspan="4">Quantidade</th><th class="g-val">Válido até</th><th class="g-dias">Dias</th><th colspan="2"></th></tr>
+      <tr><th class="num">Pág</th><th class="num">Nº</th><th>Produto</th><th>Descrição</th><th class="num">Palete</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total</th><th>Data</th><th>Dias p Venc</th><th>Conferente</th><th></th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td class="num end">${esc(r.pagina ?? '')}</td><td class="num end">${esc(r.numero ?? '')}</td><td class="prod">${esc(r.material)}</td>
+        <td>${esc(r.descricao)}${r.item_novo ? ' <span class="badge n-atencao">novo</span>' : ''}${r.obs ? `<div class="small muted">${esc(r.obs)}</div>` : ''}</td>
+        <td class="num q">${r.qtd_paletes ?? ''}</td><td class="num q">${r.qtd_caixas ?? ''}</td><td class="num q">${r.qtd_unidades ?? ''}</td>
+        <td class="num tot">${r.total != null ? fmtN(r.total) : '<span title="Cadastre unidades por caixa/palete em Produtos">?</span>'}</td>
+        <td>${fmtCurta(r.validade)}</td><td class="dias d-${r.crit.nivel || 'sem'}">${r.crit.dias != null ? r.crit.dias + ' dias' : ''}</td>
+        <td class="small">${esc(r.conferente)} · ${esc(r.armazem)}</td><td><button data-del="${esc(r.id)}" class="mini" title="Excluir linha">Excluir</button></td></tr>`).join('')}
     </tbody></table></div>`;
   }
   function consolidar(rows) {
     const m = new Map();
     rows.forEach(r => {
       const k = r.armazem + '|' + r.material;
-      const g = m.get(k) || { armazem: r.armazem, material: r.material, descricao: r.descricao, cx: 0, un: 0, total: 0, semTotal: false, validades: new Set(), menor: null, nivel: 'ok', linhas: 0 };
-      g.cx += Number(r.qtd_caixas) || 0; g.un += Number(r.qtd_unidades) || 0; g.linhas++;
+      const g = m.get(k) || { armazem: r.armazem, material: r.material, descricao: r.descricao, pal: 0, cx: 0, un: 0, total: 0, semTotal: false, validades: new Set(), menor: null, nivel: null, dias: null };
+      g.pal += Number(r.qtd_paletes) || 0; g.cx += Number(r.qtd_caixas) || 0; g.un += Number(r.qtd_unidades) || 0;
       if (r.total == null) g.semTotal = true; else g.total += r.total;
-      if (r.validade) { g.validades.add(r.validade); if (!g.menor || r.validade < g.menor) { g.menor = r.validade; g.nivel = r.crit.nivel; } }
+      if (r.validade) { g.validades.add(r.validade); if (!g.menor || r.validade < g.menor) { g.menor = r.validade; g.nivel = r.crit.nivel; g.dias = r.crit.dias; } }
       m.set(k, g);
     });
     return [...m.values()].sort((a, b) => a.armazem.localeCompare(b.armazem) || String(a.material).localeCompare(String(b.material)));
@@ -381,28 +458,77 @@ async function telaAnalista() {
   function tabelaConsolidado(rows) {
     const g = consolidar(rows);
     if (!g.length) return '<div class="card muted">Nada para consolidar.</div>';
-    return `<p class="muted small">Soma de todas as linhas por material e armazém. É o formato para colar na aba "Contagem Física" da planilha de totalização.</p>
-    <div class="scroll"><table class="stack"><thead><tr><th>Armazém</th><th>Material</th><th>Descrição</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total</th><th class="num">Validades</th><th>Menor validade</th><th>Criticidade</th></tr></thead><tbody>
-    ${g.map(x => `<tr><td>${esc(x.armazem)}</td><td>${esc(x.material)}</td><td>${esc(x.descricao)}</td><td class="num">${x.cx}</td><td class="num">${x.un}</td><td class="num">${x.semTotal ? '?' : x.total}</td><td class="num">${x.validades.size}</td><td>${fmtBR(x.menor)}</td><td>${x.menor ? badge(x.nivel) : ''}</td></tr>`).join('')}
+    return `<p class="muted small">Soma de todas as linhas por produto e armazém: o formato para colar na aba "Contagem Física" da planilha de totalização.</p>
+    <div class="scroll painel"><table><thead><tr><th>Armazém</th><th>Produto</th><th>Descrição</th><th class="num">Palete</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total</th><th class="num">Validades</th><th>Menor validade</th><th>Dias p Venc</th></tr></thead><tbody>
+    ${g.map(x => `<tr><td>${esc(x.armazem)}</td><td class="prod">${esc(x.material)}</td><td>${esc(x.descricao)}</td><td class="num">${x.pal || ''}</td><td class="num">${x.cx || ''}</td><td class="num">${x.un || ''}</td><td class="num tot">${x.semTotal ? '?' : fmtN(x.total)}</td><td class="num">${x.validades.size}</td><td>${fmtCurta(x.menor)}</td><td class="dias d-${x.nivel || 'sem'}">${x.dias != null ? x.dias + ' dias' : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
+  }
+
+  /* ---- aba Importar: arquivos exportados pelos conferentes ---- */
+  function abaImportar(corpo) {
+    let prontas = [];
+    corpo.innerHTML = `<div class="card">
+      <h2 style="margin-top:0">Importar contagem dos conferentes</h2>
+      <p class="muted">Selecione um ou mais arquivos que os conferentes exportaram pelo app (aba <b>Exportar</b>). Pode ser Excel (.xlsx) ou CSV. Linhas que já estão no painel não são duplicadas.</p>
+      <label for="i-arq">Arquivos</label><input type="file" id="i-arq" accept=".xlsx,.csv" multiple>
+      <div id="i-prev" style="margin-top:12px"></div>
+    </div>`;
+    $('#i-arq').onchange = async e => {
+      const files = [...e.target.files]; if (!files.length) return;
+      $('#i-prev').innerHTML = '<p class="muted">Lendo arquivos…</p>';
+      try {
+        const existentes = new Set(dados.map(r => r.id));
+        prontas = [];
+        const erros = [];
+        for (const file of files) {
+          const linhas = await lerTabela(file);
+          const r = linhasParaContagens(linhas);
+          r.rows.forEach(x => prontas.push({ ...x, _arq: file.name }));
+          r.erros.forEach(x => erros.push(`${file.name}: ${x}`));
+        }
+        const novas = prontas.filter(r => !existentes.has(r.id));
+        const porConf = {}; novas.forEach(r => { porConf[r.conferente] = (porConf[r.conferente] || 0) + 1; });
+        $('#i-prev').innerHTML = !prontas.length ? `<p class="warn">Nenhuma linha reconhecida. ${erros.slice(0, 3).map(esc).join(' ')}</p>` : `
+          <div class="kpis"><div class="kpi"><b>${prontas.length}</b><span>linhas nos arquivos</span></div><div class="kpi"><b>${novas.length}</b><span>novas para o painel</span></div><div class="kpi"><b>${prontas.length - novas.length}</b><span>já estavam no painel</span></div></div>
+          <p class="small">${Object.entries(porConf).map(([c, n]) => `${esc(c)}: ${n}`).join(' · ')}</p>
+          ${erros.length ? `<p class="warn small">${erros.length} linhas ignoradas. ${erros.slice(0, 3).map(esc).join(' · ')}</p>` : ''}
+          <div class="scroll painel"><table><thead><tr><th>Conferente</th><th class="num">Pág</th><th class="num">Nº</th><th>Produto</th><th class="num">Palete</th><th class="num">Caixas</th><th class="num">Unid.</th><th>Data</th></tr></thead><tbody>
+          ${novas.slice(0, 15).map(r => `<tr><td>${esc(r.conferente)}</td><td class="num">${esc(r.pagina ?? '')}</td><td class="num">${esc(r.numero ?? '')}</td><td class="prod">${esc(r.material)}</td><td class="num">${r.qtd_paletes ?? ''}</td><td class="num">${r.qtd_caixas ?? ''}</td><td class="num">${r.qtd_unidades ?? ''}</td><td>${fmtCurta(r.validade)}</td></tr>`).join('')}
+          </tbody></table></div>${novas.length > 15 ? `<p class="muted small">e mais ${novas.length - 15} linhas…</p>` : ''}
+          <button class="pri wide" id="i-ok" style="margin-top:12px" ${novas.length ? '' : 'disabled'}>${novas.length ? `Importar ${novas.length} linhas para o painel` : 'Nada novo para importar'}</button>`;
+        if (novas.length) $('#i-ok').onclick = async () => {
+          const b = $('#i-ok'); b.disabled = true; b.textContent = 'Importando…';
+          try {
+            for (let i = 0; i < novas.length; i += 500) await DB.enviar(novas.slice(i, i + 500).map(({ _arq, ...r }) => r));
+            toast(`${novas.length} linhas importadas`); f.aba = 'painel'; LS.set('inv.filtros', f); await carregar();
+          } catch (err) { toast('Erro ao importar: ' + err.message); b.disabled = false; b.textContent = 'Tentar de novo'; }
+        };
+      } catch (err) { console.error(err); $('#i-prev').innerHTML = `<p class="warn">Não foi possível ler: ${esc(err.message)}</p>`; }
+    };
   }
 
   function abaProdutos(corpo) {
     const lst = [...PRODUTOS.values()].sort((a, b) => String(a.codigo).localeCompare(String(b.codigo)));
     corpo.innerHTML = `<div class="card">
-      <p>O cadastro dá a descrição ao conferente e calcula a criticidade. Importe um CSV ou Excel com as colunas <b>codigo</b>, <b>descricao</b>, <b>armazem</b>, <b>vida_util_dias</b> e <b>un_por_caixa</b> (as duas últimas são opcionais).</p>
+      <p>O cadastro dá a descrição ao conferente e calcula o <b>Total</b> (palete × un/palete + caixas × un/caixa + unidades). Importe um CSV ou Excel com as colunas <b>codigo</b>, <b>descricao</b>, <b>armazem</b>, <b>un_por_caixa</b>, <b>un_por_palete</b> e <b>vida_util_dias</b> (só código e descrição são obrigatórios).</p>
       <div class="row"><div><label for="p-arq">Importar produtos</label><input type="file" id="p-arq" accept=".csv,.xlsx,.xlsm"></div>
+      <button id="p-modelo" style="flex:0 1 auto">Baixar modelo</button>
       <button id="p-salvar" class="pri" style="flex:0 1 auto">Salvar alterações da tabela</button></div></div>
-      <p class="muted small">${lst.length} produtos cadastrados. Edite vida útil e unidades por caixa direto na tabela.</p>
-      <div class="scroll"><table><thead><tr><th>Código</th><th>Descrição</th><th>Armazém</th><th class="num">Vida útil (dias)</th><th class="num">Un. por caixa</th></tr></thead><tbody>
-      ${lst.map(p => `<tr data-c="${esc(p.codigo)}"><td>${esc(p.codigo)}</td><td>${esc(p.descricao)}</td>
+      <p class="muted small">${lst.length} produtos cadastrados. Edite direto na tabela e clique em Salvar.</p>
+      <div class="scroll painel"><table><thead><tr><th>Código</th><th>Descrição</th><th>Armazém</th><th class="num">Un. por caixa</th><th class="num">Un. por palete</th><th class="num">Vida útil (dias)</th></tr></thead><tbody>
+      ${lst.map(p => `<tr data-c="${esc(p.codigo)}"><td class="prod">${esc(p.codigo)}</td><td>${esc(p.descricao)}</td>
         <td><select data-k="armazem"><option></option>${(CFG.ARMAZENS || []).map(a => `<option ${p.armazem === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></td>
-        <td><input data-k="vida_util_dias" inputmode="numeric" value="${esc(p.vida_util_dias ?? '')}"></td><td><input data-k="un_por_caixa" inputmode="numeric" value="${esc(p.un_por_caixa ?? '')}"></td></tr>`).join('')}
+        <td><input data-k="un_por_caixa" inputmode="numeric" value="${esc(p.un_por_caixa ?? '')}"></td><td><input data-k="un_por_palete" inputmode="numeric" value="${esc(p.un_por_palete ?? '')}"></td><td><input data-k="vida_util_dias" inputmode="numeric" value="${esc(p.vida_util_dias ?? '')}"></td></tr>`).join('')}
       </tbody></table></div>`;
+    $('#p-modelo').onclick = () => {
+      const base = lst.length ? lst : DEMO_PRODUTOS;
+      const csv = '\ufeffcodigo;descricao;armazem;un_por_caixa;un_por_palete;vida_util_dias\n' + base.map(p => [p.codigo, p.descricao, p.armazem || '', p.un_por_caixa ?? '', p.un_por_palete ?? '', p.vida_util_dias ?? ''].join(';')).join('\n');
+      baixar(new Blob([csv], { type: 'text/csv' }), 'produtos-inventario-alvoar.csv');
+    };
     $('#p-salvar').onclick = async () => {
       const rows = [...corpo.querySelectorAll('tr[data-c]')].map(tr => {
         const p = PRODUTOS.get(tr.dataset.c); const g = k => tr.querySelector(`[data-k=${k}]`).value.trim();
-        return { codigo: p.codigo, descricao: p.descricao, armazem: g('armazem') || null, vida_util_dias: g('vida_util_dias') ? +g('vida_util_dias') : null, un_por_caixa: g('un_por_caixa') ? +g('un_por_caixa') : null };
+        return { codigo: p.codigo, descricao: p.descricao, armazem: g('armazem') || null, un_por_caixa: num(g('un_por_caixa')), un_por_palete: num(g('un_por_palete')), vida_util_dias: num(g('vida_util_dias')) };
       });
       try { await DB.salvarProdutos(rows); await carregar(); toast('Produtos salvos'); } catch (e) { toast('Erro ao salvar: ' + e.message); }
     };
@@ -410,17 +536,18 @@ async function telaAnalista() {
       const file = e.target.files[0]; if (!file) return;
       try {
         const linhas = await lerTabela(file);
-        const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
-        const head = linhas[0].map(norm);
+        const head = linhas[0].map(normCab);
         const col = (...nomes) => head.findIndex(h => nomes.includes(h));
-        const ic = col('codigo', 'material', 'cod'), id = col('descricao', 'textobrevematerial', 'produto'), ia = col('armazem', 'tipo'), iv = col('vidautildias', 'vidautil', 'shelflife'), iu = col('unporcaixa', 'unidadesporcaixa', 'upc');
+        const ic = col('codigo', 'material', 'cod', 'produto'), id = col('descricao', 'textobrevematerial'), ia = col('armazem', 'tipo'), iv = col('vidautildias', 'vidautil', 'shelflife'),
+          iu = col('unporcaixa', 'unidadesporcaixa', 'upc'), ip = col('unporpalete', 'unidadesporpalete', 'upp');
         if (ic < 0 || id < 0) throw new Error('não achei as colunas codigo e descricao');
         const rows = linhas.slice(1).filter(l => l[ic] != null && String(l[ic]).trim()).map(l => {
+          const cod = String(l[ic]).trim().replace(/\.0$/, ''), antigo = PRODUTOS.get(cod) || {};
           const arm = ia >= 0 ? String(l[ia] ?? '').trim().toUpperCase() : '';
-          return { codigo: String(l[ic]).trim().replace(/\.0$/, ''), descricao: String(l[id] ?? '').replace(/\s+/g, ' ').trim(),
-            armazem: (CFG.ARMAZENS || []).includes(arm) ? arm : (PRODUTOS.get(String(l[ic]).trim())?.armazem ?? null),
-            vida_util_dias: iv >= 0 && l[iv] !== '' && l[iv] != null ? +l[iv] : (PRODUTOS.get(String(l[ic]).trim())?.vida_util_dias ?? null),
-            un_por_caixa: iu >= 0 && l[iu] !== '' && l[iu] != null ? +l[iu] : (PRODUTOS.get(String(l[ic]).trim())?.un_por_caixa ?? null) };
+          const pega = (i, k) => i >= 0 && l[i] !== '' && l[i] != null ? num(l[i]) : (antigo[k] ?? null);
+          return { codigo: cod, descricao: String(l[id] ?? '').replace(/\s+/g, ' ').trim() || antigo.descricao || cod,
+            armazem: (CFG.ARMAZENS || []).includes(arm) ? arm : (antigo.armazem ?? null),
+            un_por_caixa: pega(iu, 'un_por_caixa'), un_por_palete: pega(ip, 'un_por_palete'), vida_util_dias: pega(iv, 'vida_util_dias') };
         });
         await DB.salvarProdutos(rows); await carregar(); toast(`${rows.length} produtos importados`);
       } catch (err) { console.error(err); toast('Erro na importação: ' + err.message); }
@@ -430,10 +557,12 @@ async function telaAnalista() {
   function abaConfig(corpo) {
     const c = cfgAnalista();
     corpo.innerHTML = `<form class="card" id="cfg-f">
-      <h2 style="margin-top:0">Faixas de criticidade</h2>
-      <p class="muted small">Baseadas no % de vida útil que resta (dias até vencer ÷ vida útil do produto). Produto sem vida útil cadastrada usa dias: até 15 crítico, até 45 atenção.</p>
-      <div class="row"><div><label for="cfg-crit">Crítico abaixo de (%)</label><input id="cfg-crit" inputmode="numeric" value="${c.critico}"></div>
-      <div><label for="cfg-aten">Atenção abaixo de (%)</label><input id="cfg-aten" inputmode="numeric" value="${c.atencao}"></div></div>
+      <h2 style="margin-top:0">Cores de dias para vencer</h2>
+      <p class="muted small">Produto sem vida útil cadastrada usa os dias. Com vida útil, usa o % que resta.</p>
+      <div class="row"><div><label for="cfg-dc">Crítico até (dias)</label><input id="cfg-dc" inputmode="numeric" value="${c.diasCritico}"></div>
+      <div><label for="cfg-da">Atenção até (dias)</label><input id="cfg-da" inputmode="numeric" value="${c.diasAtencao}"></div>
+      <div><label for="cfg-crit">Crítico abaixo de (% vida útil)</label><input id="cfg-crit" inputmode="numeric" value="${c.critico}"></div>
+      <div><label for="cfg-aten">Atenção abaixo de (% vida útil)</label><input id="cfg-aten" inputmode="numeric" value="${c.atencao}"></div></div>
       <h2>Exportação para a planilha de totalização</h2>
       <div class="row"><div><label for="cfg-centro">Centro</label><input id="cfg-centro" value="${esc(c.centro)}" placeholder="Ex.: C035"></div>
       ${(CFG.ARMAZENS || []).map(a => `<div><label for="cfg-dep-${esc(a)}">Depósito do ${esc(a)}</label><input id="cfg-dep-${esc(a)}" value="${esc(c['dep' + a] || '')}" placeholder="Ex.: PACB"></div>`).join('')}</div>
@@ -442,14 +571,15 @@ async function telaAnalista() {
       <button class="pri" style="margin-top:12px">Salvar configurações</button></form>`;
     $('#cfg-f').onsubmit = e => {
       e.preventDefault();
-      const n = { critico: +$('#cfg-crit').value || 20, atencao: +$('#cfg-aten').value || 35, centro: $('#cfg-centro').value.trim(), email: $('#cfg-mail').value.trim() };
+      const n = { diasCritico: +$('#cfg-dc').value || 15, diasAtencao: +$('#cfg-da').value || 45, critico: +$('#cfg-crit').value || 20, atencao: +$('#cfg-aten').value || 35, centro: $('#cfg-centro').value.trim(), email: $('#cfg-mail').value.trim() };
       (CFG.ARMAZENS || []).forEach(a => n['dep' + a] = $(`#cfg-dep-${a}`).value.trim());
       LS.set('inv.cfg', n); dados = dados.map(enriquecer); toast('Configurações salvas');
     };
   }
 
+  desenhar();
   await carregar();
-  timer = setInterval(() => { if (!document.hidden && f.aba !== 'prod' && f.aba !== 'cfg') carregar(); }, 20000);
+  timer = setInterval(() => { if (!document.hidden && (f.aba === 'painel' || f.aba === 'cons')) carregar(); }, 30000);
 }
 
 function telaLogin() {
@@ -459,11 +589,11 @@ function telaLogin() {
     <button class="pri wide" style="margin-top:12px" id="l-btn">Entrar</button></form>`;
   $('#l-f').onsubmit = async e => {
     e.preventDefault(); const b = $('#l-btn'); b.disabled = true; b.textContent = 'Entrando…';
-    try { await DB.entrar('', $('#l-pass').value); telaAnalista(); } catch (err) { toast('Não foi possível entrar: ' + err.message); b.disabled = false; b.textContent = 'Entrar'; }
+    try { await DB.entrar($('#l-pass').value); telaAnalista(); } catch (err) { toast('Não foi possível entrar: ' + err.message); b.disabled = false; b.textContent = 'Entrar'; }
   };
 }
 
-/* ---------- biblioteca do Excel: só baixa quando precisa ---------- */
+/* ---------- arquivos ---------- */
 let excelP;
 function carregaExcel() {
   if (window.ExcelJS) return Promise.resolve();
@@ -472,79 +602,134 @@ function carregaExcel() {
     sc.onload = ok; sc.onerror = () => { excelP = null; falha(new Error('não foi possível baixar o gerador de Excel')); }; document.head.append(sc);
   }));
 }
+function baixar(blob, nome) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = nome.replace(/[^\w\- .À-ú]+/g, '').trim(); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+const normCab = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/* ---------- leitura de CSV / Excel ---------- */
 async function lerTabela(file) {
   if (/\.csv$/i.test(file.name)) {
-    const txt = await file.text(); const sep = (txt.split('\n')[0].match(/;/g) || []).length >= (txt.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+    const txt = (await file.text()).replace(/^\ufeff/, ''); const l0 = txt.split('\n')[0];
+    const sep = (l0.match(/;/g) || []).length >= (l0.match(/,/g) || []).length ? ';' : ',';
     return txt.split(/\r?\n/).filter(l => l.trim()).map(l => { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map(s => s.trim()); });
   }
   await carregaExcel();
   const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
-  const ws = wb.worksheets[0]; const out = [];
-  ws.eachRow({ includeEmpty: false }, row => { const v = []; row.eachCell({ includeEmpty: true }, (c, i) => { let x = c.value; if (x && typeof x === 'object') x = x.result ?? x.text ?? x.richText?.map(t => t.text).join('') ?? ''; v[i - 1] = x; }); out.push(v); });
+  const ws = wb.getWorksheet('Contagem') || wb.worksheets[0]; const out = [];
+  ws.eachRow({ includeEmpty: false }, row => {
+    const v = [];
+    row.eachCell({ includeEmpty: true }, (c, i) => {
+      let x = c.value;
+      if (x instanceof Date) x = `${x.getUTCFullYear()}-${pad(x.getUTCMonth() + 1)}-${pad(x.getUTCDate())}`;
+      else if (x && typeof x === 'object') x = x.result ?? x.text ?? x.richText?.map(t => t.text).join('') ?? '';
+      v[i - 1] = x;
+    });
+    out.push(v);
+  });
   return out;
 }
 
-/* ---------- exportação Excel ---------- */
-const COR = { vencido: 'FF8B1A1A', critico: 'FFF8696B', atencao: 'FFFFC266', ok: 'FF63BE7B', FRIO: 'FFFFC7CE', SECO: 'FFFFEB9C' };
-async function exportarExcel(lista, nome, doConferente) {
+// Converte as linhas do arquivo do conferente (ou CSV equivalente) em contagens
+function linhasParaContagens(linhas) {
+  const hi = linhas.findIndex(l => (l || []).map(normCab).some(h => ['codigo', 'cod', 'material', 'produto'].includes(h)));
+  if (hi < 0) return { rows: [], erros: ['cabeçalho não encontrado (precisa da coluna Código)'] };
+  const head = linhas[hi].map(normCab);
+  const col = (...n) => head.findIndex(h => n.includes(h));
+  const I = { id: col('id'), data: col('datainventario', 'datadoinventario'), conf: col('conferente', 'equipe'), arm: col('armazem'), pag: col('pag', 'pagina', 'folha', 'nfolha'),
+    nro: col('n', 'no', 'numero', 'linha'), cod: col('codigo', 'cod', 'material', 'produto'), desc: col('descricao'), pal: col('palete', 'paletes', 'pallet'),
+    cx: col('caixas', 'cx'), un: col('unid', 'unidades', 'un'), val: col('validade', 'data', 'validoate', 'fabricacao'), obs: col('obs', 'observacao'), anot: col('anotadoem') };
+  const g = (l, i) => i >= 0 ? l[i] : null;
+  const rows = [], erros = [];
+  linhas.slice(hi + 1).forEach((l, k) => {
+    const cod = String(g(l, I.cod) ?? '').trim().replace(/\.0$/, ''); if (!cod) return;
+    const dataInv = String(g(l, I.data) ?? '').trim();
+    const inv = /^\d{4}-\d{2}-\d{2}$/.test(dataInv) ? dataInv : (parseData(dataInv, hoje()) || hoje());
+    const valTxt = String(g(l, I.val) ?? '').trim();
+    const val = /^\d{4}-\d{2}-\d{2}$/.test(valTxt) ? valTxt : (valTxt ? parseData(valTxt, inv) : null);
+    const pal = num(g(l, I.pal)), cx = num(g(l, I.cx)), un = num(g(l, I.un));
+    if (pal == null && cx == null && un == null) { erros.push(`linha ${hi + k + 2} (${cod}) sem quantidade`); return; }
+    if (valTxt && !val) { erros.push(`linha ${hi + k + 2} (${cod}) com data inválida`); }
+    const p = PRODUTOS.get(cod);
+    const conf = String(g(l, I.conf) ?? '').trim() || 'Importado';
+    const arm = String(g(l, I.arm) ?? '').trim().toUpperCase() || p?.armazem || (CFG.ARMAZENS || ['FRIO'])[0];
+    const pag = num(g(l, I.pag)), nro = num(g(l, I.nro));
+    const id = String(g(l, I.id) ?? '').trim() || `imp-${conf}-${inv}-${pag ?? 0}-${nro ?? k}-${cod}`.replace(/\s+/g, '_').slice(0, 64);
+    rows.push({ id, inventario_data: inv, conferente: conf, armazem: arm, pagina: pag, numero: nro, material: cod,
+      descricao: String(g(l, I.desc) ?? '').trim() || p?.descricao || null, item_novo: !p, qtd_paletes: pal, qtd_caixas: cx, qtd_unidades: un,
+      validade: val, obs: String(g(l, I.obs) ?? '').trim() || null, anotado_em: String(g(l, I.anot) ?? '').trim() || null });
+  });
+  return { rows, erros };
+}
+
+const XL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const asDate = iso => iso ? new Date(dUTC(iso)) : null;
+const cabXL = ws => { const h = ws.getRow(1); h.font = { bold: true, color: { argb: 'FFFFFFFF' } }; h.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0E2A5A' } }; ws.views = [{ state: 'frozen', ySplit: 1 }]; ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: ws.columns.length } }; };
+const fillXL = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+const COR_DIAS = { vencido: 'FF8B1A1A', critico: 'FFF8696B', atencao: 'FFFCC17C', ok: 'FFFFE38A' };
+
+// Arquivo que o conferente exporta e a analista importa (aba "Contagem", uma linha por linha da folha)
+async function arquivoConferente(rows) {
+  toast('Gerando arquivo…');
+  try { await carregaExcel(); } catch (e) { toast(e.message); return null; }
+  const wb = new ExcelJS.Workbook(); wb.creator = 'Inventário Alvoar';
+  const ws = wb.addWorksheet('Contagem');
+  ws.columns = [{ header: 'Pág', key: 'pag', width: 6 }, { header: 'Nº', key: 'nro', width: 6 }, { header: 'Código', key: 'cod', width: 10 }, { header: 'Descrição', key: 'desc', width: 42 },
+    { header: 'Palete', key: 'pal', width: 8 }, { header: 'Caixas', key: 'cx', width: 8 }, { header: 'Unid.', key: 'un', width: 8 }, { header: 'Total', key: 'tot', width: 9, style: { numFmt: '#,##0' } }, { header: 'Validade', key: 'val', width: 12, style: { numFmt: 'dd/mm/yyyy' } },
+    { header: 'Obs', key: 'obs', width: 24 }, { header: 'Conferente', key: 'conf', width: 14 }, { header: 'Armazém', key: 'arm', width: 9 },
+    { header: 'Data inventário', key: 'dinv', width: 14 }, { header: 'Anotado em', key: 'anot', width: 22 }, { header: 'ID', key: 'id', width: 38 }];
+  rows.slice().sort((a, b) => (a.pagina || 0) - (b.pagina || 0) || (a.numero || 0) - (b.numero || 0)).forEach(r => ws.addRow({
+    pag: r.pagina, nro: r.numero, cod: isNaN(+r.material) ? r.material : +r.material, desc: r.descricao || '', pal: r.qtd_paletes, cx: r.qtd_caixas, un: r.qtd_unidades, tot: qtdTotal(r, PRODUTOS.get(String(r.material))),
+    val: asDate(r.validade), obs: r.obs, conf: r.conferente, arm: r.armazem, dinv: r.inventario_data, anot: r.anotado_em, id: r.id }));
+  cabXL(ws);
+  return new Blob([await wb.xlsx.writeBuffer()], { type: XL });
+}
+
+// Excel da analista: Painel de Controle + Contagem Física + Consolidado
+async function exportarExcel(lista, nome) {
   toast('Gerando planilha…');
   try { await carregaExcel(); } catch (e) { return toast(e.message); }
-  const rows = lista.map(r => {
-    const p = PRODUTOS.get(String(r.material));
-    return { ...r, descricao: r.descricao || p?.descricao || '', total: qtdTotal(r, p), crit: criticidade(r.validade, p) };
-  }).sort((a, b) => (a.crit.dias ?? 1e9) - (b.crit.dias ?? 1e9));
   const c = cfgAnalista();
+  const rows = lista.map(r => { const p = PRODUTOS.get(String(r.material)); return { ...r, descricao: r.descricao || p?.descricao || '', total: qtdTotal(r, p), crit: criticidade(r.validade, p) }; });
   const wb = new ExcelJS.Workbook(); wb.creator = 'Inventário Alvoar';
-  const cab = ws => { const h = ws.getRow(1); h.font = { bold: true, color: { argb: 'FFFFFFFF' } }; h.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF12355B' } }; ws.views = [{ state: 'frozen', ySplit: 1 }]; ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: ws.columns.length } }; };
-  const fill = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+  const codNum = m => isNaN(+m) ? m : +m;
 
-  // 1. Criticidade (mesmo formato da planilha de criticidade usada hoje)
-  const w1 = wb.addWorksheet('Criticidade');
-  w1.columns = [{ header: 'Dias p/ vencer', key: 'dias', width: 13 }, { header: 'Validade', key: 'val', width: 12, style: { numFmt: 'dd/mm/yy' } }, { header: 'Armazém', key: 'arm', width: 10 },
-    { header: 'Validade (extenso)', key: 'ext', width: 14 }, { header: 'Material', key: 'mat', width: 10 }, { header: 'Descrição', key: 'desc', width: 44 },
-    { header: 'Caixas', key: 'cx', width: 9 }, { header: 'Unidades', key: 'un', width: 10 }, { header: 'Quantidade total', key: 'tot', width: 15 },
-    { header: '% vida útil', key: 'pct', width: 11, style: { numFmt: '0%' } }, { header: 'Criticidade', key: 'niv', width: 12 }, { header: 'Conferente', key: 'conf', width: 14 },
-    { header: 'Data inventário', key: 'dinv', width: 14, style: { numFmt: 'dd/mm/yyyy' } }, { header: 'Observação', key: 'obs', width: 26 }];
-  const asDate = iso => iso ? new Date(dUTC(iso)) : null;
+  const w1 = wb.addWorksheet('Painel de Controle');
+  w1.columns = [{ header: 'Pág', key: 'pag', width: 6 }, { header: 'Nº', key: 'nro', width: 6 }, { header: 'Produto', key: 'cod', width: 10 }, { header: 'Descrição', key: 'desc', width: 44 },
+    { header: 'Palete', key: 'pal', width: 8 }, { header: 'Caixas', key: 'cx', width: 8 }, { header: 'Unid.', key: 'un', width: 8 }, { header: 'Total', key: 'tot', width: 10, style: { numFmt: '#,##0' } },
+    { header: 'Válido até', key: 'val', width: 12, style: { numFmt: 'd/m/yy' } }, { header: 'Dias p Venc', key: 'dias', width: 12 }, { header: 'Criticidade', key: 'niv', width: 12 },
+    { header: 'Conferente', key: 'conf', width: 14 }, { header: 'Armazém', key: 'arm', width: 9 }, { header: 'Data inventário', key: 'dinv', width: 14, style: { numFmt: 'dd/mm/yyyy' } }, { header: 'Obs', key: 'obs', width: 24 }];
   rows.forEach(r => {
-    const row = w1.addRow({ dias: r.crit.dias, val: asDate(r.validade), arm: r.armazem, ext: fmtExtenso(r.validade), mat: isNaN(+r.material) ? r.material : +r.material, desc: r.descricao + (r.item_novo ? ' (item novo)' : ''),
-      cx: r.qtd_caixas, un: r.qtd_unidades, tot: r.total, pct: r.crit.pct, niv: r.validade ? NIVEL_TXT[r.crit.nivel] : 'Sem validade', conf: r.conferente, dinv: asDate(r.inventario_data), obs: r.obs });
-    if (COR[r.armazem]) row.getCell('dias').fill = fill(COR[r.armazem]);
-    row.getCell('dias').font = { bold: true };
-    if (r.validade) { row.getCell('pct').fill = fill(COR[r.crit.nivel]); row.getCell('niv').fill = fill(COR[r.crit.nivel]); if (r.crit.nivel === 'vencido') { row.getCell('pct').font = { color: { argb: 'FFFFFFFF' } }; row.getCell('niv').font = { color: { argb: 'FFFFFFFF' } }; } }
+    const row = w1.addRow({ pag: r.pagina, nro: r.numero, cod: codNum(r.material), desc: r.descricao + (r.item_novo ? ' (item novo)' : ''), pal: r.qtd_paletes, cx: r.qtd_caixas, un: r.qtd_unidades,
+      tot: r.total, val: asDate(r.validade), dias: r.crit.dias != null ? `${r.crit.dias} dias` : '', niv: r.crit.nivel ? NIVEL_TXT[r.crit.nivel] : 'Sem validade', conf: r.conferente, arm: r.armazem, dinv: asDate(r.inventario_data), obs: r.obs });
+    row.getCell('cod').font = { bold: true };
+    if (r.crit.nivel) { row.getCell('dias').fill = fillXL(COR_DIAS[r.crit.nivel]); row.getCell('dias').font = { bold: true, color: { argb: r.crit.nivel === 'vencido' ? 'FFFFFFFF' : 'FF3A2A00' } }; }
   });
-  cab(w1);
+  cabXL(w1); w1.getColumn('val').eachCell((cl, i) => { if (i === 1) cl.fill = fillXL('FFC00000'); });
 
-  // 2. Contagem Física (colunas da aba "Contagem Física" da planilha de totalização)
   const w2 = wb.addWorksheet('Contagem Física');
   w2.columns = [{ header: 'Nº Folha', key: 'folha', width: 9 }, { header: 'Equipe', key: 'eq', width: 14 }, { header: 'Centro', key: 'centro', width: 9 }, { header: 'Depósito', key: 'dep', width: 10 },
     { header: 'Material', key: 'mat', width: 10 }, { header: 'Qtde. / Peso Líquido', key: 'qtd', width: 18 }, { header: 'Obs.', key: 'obs', width: 30 }, { header: 'Digitador', key: 'dig', width: 16 },
     { header: 'Validade', key: 'val', width: 12, style: { numFmt: 'dd/mm/yyyy' } }];
-  const confs = CFG.CONFERENTES || [];
-  rows.slice().sort((a, b) => String(a.conferente).localeCompare(String(b.conferente)) || String(a.material).localeCompare(String(b.material))).forEach(r => {
-    w2.addRow({ folha: confs.indexOf(r.conferente) + 1 || null, eq: r.conferente, centro: c.centro || null, dep: c['dep' + r.armazem] || r.armazem, mat: isNaN(+r.material) ? r.material : +r.material,
-      qtd: r.total, obs: [r.item_novo ? 'ITEM NOVO' : '', r.total == null ? `${r.qtd_caixas} cx + ${r.qtd_unidades} un (cadastrar un/caixa)` : '', r.obs || ''].filter(Boolean).join(' · ') || null, dig: 'App de contagem', val: asDate(r.validade) });
-  });
-  cab(w2);
+  rows.slice().sort((a, b) => String(a.conferente).localeCompare(String(b.conferente)) || (a.pagina || 0) - (b.pagina || 0) || (a.numero || 0) - (b.numero || 0)).forEach(r => w2.addRow({
+    folha: r.pagina, eq: r.conferente, centro: c.centro || null, dep: c['dep' + r.armazem] || r.armazem, mat: codNum(r.material), qtd: r.total,
+    obs: [r.item_novo ? 'ITEM NOVO' : '', r.total == null ? `${r.qtd_paletes || 0} pal + ${r.qtd_caixas || 0} cx + ${r.qtd_unidades || 0} un (cadastrar un/caixa ou un/palete)` : '', r.obs || ''].filter(Boolean).join(' · ') || null,
+    dig: 'App de contagem', val: asDate(r.validade) }));
+  cabXL(w2);
 
-  // 3. Consolidado por material
-  if (!doConferente) {
-    const w3 = wb.addWorksheet('Consolidado');
-    w3.columns = [{ header: 'Armazém', key: 'arm', width: 10 }, { header: 'Material', key: 'mat', width: 10 }, { header: 'Descrição', key: 'desc', width: 44 }, { header: 'Caixas', key: 'cx', width: 9 },
-      { header: 'Unidades', key: 'un', width: 10 }, { header: 'Quantidade total', key: 'tot', width: 15 }, { header: 'Menor validade', key: 'val', width: 14, style: { numFmt: 'dd/mm/yyyy' } }, { header: 'Nº de validades', key: 'nv', width: 14 }];
-    const m = new Map();
-    rows.forEach(r => { const k = r.armazem + '|' + r.material; const g = m.get(k) || { arm: r.armazem, mat: isNaN(+r.material) ? r.material : +r.material, desc: r.descricao, cx: 0, un: 0, tot: 0, semTot: false, val: null, vs: new Set() };
-      g.cx += Number(r.qtd_caixas) || 0; g.un += Number(r.qtd_unidades) || 0; if (r.total == null) g.semTot = true; else g.tot += r.total; if (r.validade) { g.vs.add(r.validade); if (!g.val || r.validade < g.val) g.val = r.validade; } m.set(k, g); });
-    [...m.values()].forEach(g => w3.addRow({ ...g, tot: g.semTot ? null : g.tot, val: asDate(g.val), nv: g.vs.size }));
-    cab(w3);
-  }
+  const w3 = wb.addWorksheet('Consolidado');
+  w3.columns = [{ header: 'Armazém', key: 'arm', width: 10 }, { header: 'Produto', key: 'mat', width: 10 }, { header: 'Descrição', key: 'desc', width: 44 }, { header: 'Palete', key: 'pal', width: 8 },
+    { header: 'Caixas', key: 'cx', width: 9 }, { header: 'Unid.', key: 'un', width: 9 }, { header: 'Total', key: 'tot', width: 10, style: { numFmt: '#,##0' } },
+    { header: 'Menor validade', key: 'val', width: 14, style: { numFmt: 'dd/mm/yyyy' } }, { header: 'Nº de validades', key: 'nv', width: 14 }];
+  const m = new Map();
+  rows.forEach(r => { const k = r.armazem + '|' + r.material; const g = m.get(k) || { arm: r.armazem, mat: codNum(r.material), desc: r.descricao, pal: 0, cx: 0, un: 0, tot: 0, semTot: false, val: null, vs: new Set() };
+    g.pal += Number(r.qtd_paletes) || 0; g.cx += Number(r.qtd_caixas) || 0; g.un += Number(r.qtd_unidades) || 0; if (r.total == null) g.semTot = true; else g.tot += r.total;
+    if (r.validade) { g.vs.add(r.validade); if (!g.val || r.validade < g.val) g.val = r.validade; } m.set(k, g); });
+  [...m.values()].forEach(g => w3.addRow({ ...g, pal: g.pal || null, cx: g.cx || null, un: g.un || null, tot: g.semTot ? null : g.tot, val: asDate(g.val), nv: g.vs.size }));
+  cabXL(w3);
 
-  const buf = await wb.xlsx.writeBuffer();
-  const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-  const a = document.createElement('a'); a.href = url; a.download = nome.replace(/[^\w\- ]+/g, '').trim() + '.xlsx'; document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  baixar(new Blob([await wb.xlsx.writeBuffer()], { type: XL }), nome + '.xlsx');
   toast('Planilha baixada');
 }
 
@@ -554,23 +739,22 @@ function dialogoEmail(lista) {
   const rows = lista.filter(r => r.validade).sort((a, b) => a.crit.dias - b.crit.dias);
   const cont = n => lista.filter(r => r.crit.nivel === n).length;
   const datas = [...new Set(lista.map(r => r.inventario_data))].sort().map(fmtBR).join(', ');
-  const top = rows.filter(r => r.crit.nivel !== 'ok').slice(0, 30);
+  const top = rows.filter(r => r.crit.nivel && r.crit.nivel !== 'ok').slice(0, 30);
   const corpo = [`Olá,`, ``, `Segue o resultado da contagem de inventário (${datas || 'sem data'}).`, ``,
-    `Linhas contadas: ${lista.length} | Materiais: ${new Set(lista.map(r => r.material)).size}`,
+    `Linhas: ${lista.length} | Produtos: ${new Set(lista.map(r => r.material)).size} | Unidades: ${fmtN(lista.reduce((s, r) => s + (r.total || 0), 0))}`,
     `Vencidos: ${cont('vencido')} | Críticos: ${cont('critico')} | Em atenção: ${cont('atencao')}`, ``,
-    top.length ? 'Itens com validade crítica (dias para vencer · validade · armazém · material · descrição · quantidade):' : 'Nenhum item em atenção ou crítico.',
-    ...top.map(r => `${r.crit.dias} dias · ${fmtBR(r.validade)} · ${r.armazem} · ${r.material} · ${r.descricao} · ${r.total ?? `${r.qtd_caixas} cx + ${r.qtd_unidades} un`}${r.crit.pct != null ? ' · ' + Math.round(r.crit.pct * 100) + '%' : ''}`),
-    rows.filter(r => r.crit.nivel !== 'ok').length > 30 ? `(e mais ${rows.filter(r => r.crit.nivel !== 'ok').length - 30} itens na planilha anexa)` : '', ``,
-    `A planilha completa está em anexo.`].join('\n');
-  const assunto = `Inventário ${datas} - contagem e criticidade`;
+    top.length ? 'Itens com validade crítica (dias para vencer · válido até · produto · descrição · total):' : 'Nenhum item em atenção ou crítico.',
+    ...top.map(r => `${r.crit.dias} dias · ${fmtCurta(r.validade)} · ${r.material} · ${r.descricao} · ${r.total != null ? fmtN(r.total) + ' un' : `${r.qtd_paletes || 0} pal ${r.qtd_caixas || 0} cx ${r.qtd_unidades || 0} un`}`),
+    rows.filter(r => r.crit.nivel && r.crit.nivel !== 'ok').length > 30 ? `(e mais itens na planilha anexa)` : '', ``, `A planilha completa (Painel de Controle) está em anexo.`].join('\n');
+  const assunto = `Inventário ${datas} - Painel de Controle`;
   $('#dlg-body').innerHTML = `<h2 style="margin-top:0">Enviar por e-mail</h2>
     <ol class="small muted" style="padding-left:18px"><li>Baixe a planilha.</li><li>Abra o e-mail, confira o texto e anexe a planilha baixada.</li></ol>
     <label for="m-para">Para</label><input id="m-para" type="email" value="${esc(c.email)}">
     <label for="m-ass" style="margin-top:8px">Assunto</label><input id="m-ass" value="${esc(assunto)}">
     <label for="m-corpo" style="margin-top:8px">Mensagem</label><textarea id="m-corpo" rows="10">${esc(corpo)}</textarea>
     <div class="row" style="margin-top:12px"><button type="button" id="m-xlsx">1. Baixar planilha</button><button type="button" class="pri" id="m-abrir">2. Abrir e-mail</button><button type="button" id="m-copiar">Copiar texto</button><button value="x">Fechar</button></div>`;
-  const dlg = $('#dlg'); dlg.showModal();
-  $('#m-xlsx').onclick = () => exportarExcel(lista, `Inventario ${datas.replace(/\//g, '-')}`);
+  const dlg = $('#dlg'); if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+  $('#m-xlsx').onclick = () => exportarExcel(lista, `Painel de Controle ${datas.replace(/\//g, '-')}`);
   $('#m-abrir').onclick = () => {
     let body = $('#m-corpo').value; if (body.length > 1800) body = body.slice(0, 1800) + '\n(…lista completa na planilha anexa)';
     location.href = `mailto:${encodeURIComponent($('#m-para').value.trim())}?subject=${encodeURIComponent($('#m-ass').value)}&body=${encodeURIComponent(body)}`;

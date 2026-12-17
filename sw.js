@@ -1,6 +1,6 @@
 // Guarda a tela do sistema no celular: abre na hora, mesmo com o servidor dormindo ou sem sinal.
 // Os dados (/api) nunca são guardados aqui: sempre vão direto para o servidor.
-const CACHE = 'inventario-alvoar-v3';
+const CACHE = 'inventario-alvoar-v4';
 const TELA = ['./', 'index.html', 'app.js', 'app.css', 'config.js', 'manifest.webmanifest', 'icon-192.png'];
 
 self.addEventListener('install', e => {
@@ -14,10 +14,12 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || u.pathname.includes('/api/') || u.pathname.endsWith('/saude')) return;
   const mesmoSite = u.origin === location.origin, excel = u.hostname === 'cdn.jsdelivr.net';
   if (!mesmoSite && !excel) return;
-  // Responde com o que está guardado e atualiza em segundo plano
+  // Tenta a versão nova primeiro; se o servidor demorar (dormindo) ou não houver sinal, usa a guardada
   e.respondWith(caches.open(CACHE).then(async c => {
     const guardado = await c.match(e.request, { ignoreSearch: mesmoSite });
-    const rede = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; }).catch(() => guardado);
-    return guardado || rede;
+    const rede = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; });
+    if (!guardado) return rede;
+    const espera = new Promise(ok => setTimeout(() => ok(guardado), mesmoSite ? 4000 : 0));
+    return Promise.race([rede.catch(() => guardado), espera]);
   }));
 });

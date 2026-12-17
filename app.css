@@ -57,3 +57,35 @@ dialog form{padding:18px}dialog::backdrop{background:#0008}
 .loading{color:var(--muted)}
 .warn{background:#fff4d6;color:#14202b;border:1px solid var(--aten);border-radius:8px;padding:10px 12px;font-size:14px}
 @media(max-width:600px){h1{font-size:24px}.kpi b{font-size:24px}}
+
+/* ---- formato da folha (conferente) ---- */
+.cab .row{align-items:end}.pag{flex:0 1 150px}
+.passo{display:flex}.passo input{text-align:center;border-radius:0;font-weight:700;font-size:18px}.passo button{flex:0 0 44px;padding:0;font-size:22px}
+.passo button:first-child{border-radius:8px 0 0 8px}.passo button:last-child{border-radius:0 8px 8px 0}
+.folha .nro{flex:0 1 80px}.folha .cod{flex:3 1 160px}.folha .nro input{text-align:center;font-weight:700}
+.qtd{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:8px}.qtd input{font-size:22px;font-weight:600;text-align:center}
+.obs{margin-top:8px}.obs summary{cursor:pointer;color:var(--muted);font-size:14px;padding:6px 0}
+.tfolha{font-size:14px}.tfolha th{background:#0e2a5a;color:#fff}.tfolha td{padding:6px}.tfolha tr[data-id]{cursor:pointer}
+.tfolha tr.sel td{background:light-dark(#e8f0ff,#1d2c44)}.tfolha td.dt{font-weight:700;white-space:nowrap}
+.enviado{color:var(--ok);font-weight:700}
+.n-txt-vencido{color:var(--venc)}.n-txt-critico{color:var(--crit)}.n-txt-atencao{color:#c77700}
+.acoes button{margin-top:8px}.acoes p{margin:4px 0 8px}
+/* ---- Painel de Controle (analista) ---- */
+.painel-top{display:flex;align-items:center;gap:20px;flex-wrap:wrap;background:#fff;color:#0e2a5a;border-radius:12px;padding:14px 20px;margin:4px 0 12px;border:1px solid var(--line)}
+.marca{display:flex;flex-direction:column;line-height:1}.logo{font-size:34px;font-weight:800;letter-spacing:-1px;color:#0e2a5a}.sub{font-size:16px;color:#0e2a5a;margin-left:2px}
+.painel-top h1{margin:0;font-size:32px;color:#111;flex:1 1 auto}.dia{font-weight:700;color:#333}
+.acoes-top{align-items:center;margin-bottom:10px}
+.painel table{font-size:14px}.painel th{background:#0e2a5a;color:#fff;font-size:13px;white-space:nowrap}.painel tr.g th{text-align:center;text-transform:uppercase;font-size:12px;letter-spacing:.02em}
+.painel th.g-val{background:#c00000}.painel th.g-dias{background:#1f1f8f}.painel th.g-end{background:#0b1f44}
+.painel td.end{background:#0b1f44;color:#fff;font-weight:700;text-align:center}.painel td.prod{font-weight:800;font-size:15px;text-align:center}
+.painel td.q{font-weight:700;font-size:15px}.painel td.tot{color:var(--muted)}
+.painel td.dias{font-weight:700;text-align:center;white-space:nowrap}
+.d-vencido{background:#8b1a1a;color:#fff}.d-critico{background:#f8696b;color:#2a0000}.d-atencao{background:#fcc17c;color:#3a2a00}.d-ok{background:#ffe38a;color:#3a3000}.d-sem{background:transparent}
+.painel input,.painel select{min-height:34px;padding:4px 8px;font-size:14px}
+button.mini{min-height:32px;padding:2px 10px;font-size:13px}
+@media(max-width:600px){.painel-top h1{font-size:24px}.logo{font-size:26px}.qtd input{font-size:20px}}
+.tot-box{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:8px;background:light-dark(#eef2f7,#223042);font-size:20px;font-weight:800;color:var(--ink)}
+.tfolha td.tot{font-weight:700;color:var(--muted)}.tfolha th,.tfolha td{padding:6px 4px}
+@media(max-width:400px){.qtd input{font-size:18px;padding:8px 4px}.tot-box{font-size:17px}.tfolha{font-size:13px}}
+.tfolha{table-layout:auto;font-size:14px}.tfolha th{font-size:12px;padding:6px 3px}.tfolha td{padding:6px 3px}
+.tfolha tr.l1 td{border-bottom:0;padding-bottom:0}.tfolha tr.l2 td{padding-top:0}.tfolha td.cod{white-space:nowrap}.tfolha td.nro{font-weight:700}
