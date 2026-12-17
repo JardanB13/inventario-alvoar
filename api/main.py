@@ -97,6 +97,46 @@ with engine.begin() as _c:
 def _insert(tabela):
     return pg_insert(tabela) if EH_PG else sqlite_insert(tabela)
 
+# Cadastro base da aba SKU (planilha de conciliação): código, descrição, unidades por caixa e por palete.
+# Roda a cada início do servidor e só PREENCHE o que estiver vazio: o que a analista editar no app é mantido.
+def _carregar_sku():
+    import csv
+    arq = RAIZ / "dados" / "sku-produtos.csv"
+    if not arq.exists():
+        return
+    def n(v):
+        try:
+            v = int(float(str(v).replace(",", ".")))
+            return v if v > 0 else None
+        except ValueError:
+            return None
+    linhas, vistos = [], set()
+    with open(arq, encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f, delimiter=";"):
+            cod = (r.get("codigo") or "").strip()
+            if not cod or cod in vistos:
+                continue
+            vistos.add(cod)
+            linhas.append({"codigo": cod, "descricao": (r.get("descricao") or cod).strip() or cod,
+                           "un_por_caixa": n(r.get("un_por_caixa") or ""), "un_por_palete": n(r.get("un_por_palete") or ""),
+                           "atualizado_em": datetime.now(timezone.utc)})
+    if not linhas:
+        return
+    from sqlalchemy import func
+    with engine.begin() as c:
+        for i in range(0, len(linhas), 500):
+            st = _insert(produtos).values(linhas[i:i + 500])
+            st = st.on_conflict_do_update(index_elements=["codigo"], set_={
+                "descricao": func.coalesce(produtos.c.descricao, st.excluded.descricao),
+                "un_por_caixa": func.coalesce(produtos.c.un_por_caixa, st.excluded.un_por_caixa),
+                "un_por_palete": func.coalesce(produtos.c.un_por_palete, st.excluded.un_por_palete)})
+            c.execute(st)
+
+try:
+    _carregar_sku()
+except Exception as _e:  # nunca derruba o servidor por causa do cadastro base
+    print("Aviso: não foi possível carregar o cadastro SKU:", _e)
+
 # ---------- modelos ----------
 class Produto(BaseModel):
     codigo: str = Field(min_length=1, max_length=40)
