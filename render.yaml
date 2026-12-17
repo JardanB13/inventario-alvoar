@@ -1,0 +1,16 @@
+# Publicação no Render (plano grátis). No painel do Render: New > Blueprint > escolha este repositório.
+services:
+  - type: web
+    name: inventario-alvoar
+    runtime: docker
+    plan: free
+    healthCheckPath: /saude
+    envVars:
+      - key: DATABASE_URL
+        sync: false          # cole a connection string do Neon (o mesmo banco da frota e dos paletes)
+      - key: SENHA_ANALISTA
+        sync: false          # senha da analista para entrar no painel
+      - key: SEGREDO_SESSAO
+        generateValue: true  # o Render gera uma chave aleatória
+      - key: ORIGENS_PERMITIDAS
+        value: "https://jardanb13.github.io"

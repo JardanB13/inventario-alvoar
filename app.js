@@ -79,23 +79,26 @@ const DEMO_PRODUTOS = [
 ].map(([codigo, descricao, armazem, vida_util_dias]) => ({ codigo, descricao, armazem, vida_util_dias, un_por_caixa: null }));
 
 /* ---------- camada de dados ---------- */
-const usaSupabase = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
-const sb = usaSupabase ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
+// Com API_URL em config.js, os dados vão para a API (banco Neon). Sem ela, modo demonstração.
+const API = (CFG.API_URL || '').replace(/\/+$/, '');
+const usaApi = !!API;
+async function api(caminho, opt = {}) {
+  const token = LS.get('inv.token', '');
+  const r = await fetch(API + caminho, { ...opt, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(opt.headers || {}) } });
+  if (r.status === 401 && caminho !== '/api/login') { LS.set('inv.token', ''); }
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} const e = new Error(typeof m === 'string' ? m : JSON.stringify(m)); e.status = r.status; throw e; }
+  return r.json();
+}
 
-const DB = usaSupabase ? {
-  async produtos() { const all = []; for (let i = 0; ; i += 1000) { const { data, error } = await sb.from('produtos').select('*').order('codigo').range(i, i + 999); if (error) throw error; all.push(...data); if (data.length < 1000) break; } return all; },
-  async salvarProdutos(rows) { const { error } = await sb.from('produtos').upsert(rows, { onConflict: 'codigo' }); if (error) throw error; },
-  async enviar(rows) {
-    const { error } = await sb.from('contagens').insert(rows);
-    if (!error) return;
-    if (error.code !== '23505') throw error;
-    for (const r of rows) { const e = (await sb.from('contagens').insert(r)).error; if (e && e.code !== '23505') throw e; }
-  },
-  async contagens() { const all = []; for (let i = 0; ; i += 1000) { const { data, error } = await sb.from('contagens').select('*').order('enviado_em', { ascending: false }).range(i, i + 999); if (error) throw error; all.push(...data); if (data.length < 1000) break; } return all; },
-  async excluir(id) { const { error } = await sb.from('contagens').delete().eq('id', id); if (error) throw error; },
-  async sessao() { return (await sb.auth.getSession()).data.session; },
-  async entrar(email, senha) { const { error } = await sb.auth.signInWithPassword({ email, password: senha }); if (error) throw error; },
-  async sair() { await sb.auth.signOut(); }
+const DB = usaApi ? {
+  produtos: () => api('/api/produtos'),
+  salvarProdutos: rows => api('/api/produtos', { method: 'POST', body: JSON.stringify(rows) }),
+  enviar: rows => api('/api/contagens', { method: 'POST', body: JSON.stringify(rows) }),
+  contagens: () => api('/api/contagens'),
+  excluir: id => api('/api/contagens/' + encodeURIComponent(id), { method: 'DELETE' }),
+  async sessao() { if (!LS.get('inv.token', '')) return null; try { await api('/api/sessao'); return { ok: true }; } catch { return null; } },
+  async entrar(_email, senha) { const r = await api('/api/login', { method: 'POST', body: JSON.stringify({ senha }) }); LS.set('inv.token', r.token); },
+  async sair() { LS.set('inv.token', ''); }
 } : {
   async produtos() { let p = LS.get('inv.demo.produtos', null); if (!p) { p = DEMO_PRODUTOS; LS.set('inv.demo.produtos', p); } return p; },
   async salvarProdutos(rows) { const m = new Map((await this.produtos()).map(p => [p.codigo, p])); rows.forEach(r => m.set(r.codigo, { ...m.get(r.codigo), ...r })); LS.set('inv.demo.produtos', [...m.values()].sort((a, b) => a.codigo.localeCompare(b.codigo))); },
@@ -104,7 +107,7 @@ const DB = usaSupabase ? {
   async excluir(id) { LS.set('inv.demo.contagens', LS.get('inv.demo.contagens', []).filter(r => r.id !== id)); },
   async sessao() { return { demo: true }; }, async entrar() {}, async sair() {}
 };
-$('#mode').textContent = usaSupabase ? 'Banco de dados conectado' : 'Modo demonstração: dados só neste navegador';
+$('#mode').textContent = usaApi ? 'Conectado ao banco de dados' : 'Modo demonstração: dados só neste navegador';
 
 let PRODUTOS = new Map();
 async function carregarProdutos() {
@@ -275,7 +278,7 @@ async function telaAnalista() {
     <button id="a-atual" style="flex:0 1 auto">Atualizar</button>
     <button id="a-xlsx" class="pri" style="flex:0 1 auto">Baixar Excel</button>
     <button id="a-mail" style="flex:0 1 auto">Enviar por e-mail</button>
-    ${usaSupabase ? '<button id="a-sair" style="flex:0 1 auto">Sair</button>' : ''}
+    ${usaApi ? '<button id="a-sair" style="flex:0 1 auto">Sair</button>' : ''}
   </div>
   <div class="kpis" id="a-kpis"></div>
   <div class="card row">
@@ -299,7 +302,7 @@ async function telaAnalista() {
   $('#a-atual').onclick = () => carregar(true);
   $('#a-xlsx').onclick = () => exportarExcel(filtrados(), nomeArquivo());
   $('#a-mail').onclick = () => dialogoEmail(filtrados());
-  if (usaSupabase) $('#a-sair').onclick = async () => { await DB.sair(); rota(); };
+  if (usaApi) $('#a-sair').onclick = async () => { await DB.sair(); rota(); };
 
   const nomeArquivo = () => `Inventario ${f.data ? fmtBR(f.data).replace(/\//g, '-') : 'todas as datas'}${f.armazem ? ' ' + f.armazem : ''}`;
 
@@ -324,7 +327,7 @@ async function telaAnalista() {
       sel.data.value = f.data;
       desenhar();
       if (avisar) toast('Dados atualizados');
-    } catch (err) { console.error(err); toast('Erro ao buscar os dados: ' + (err.message || err)); }
+    } catch (err) { console.error(err); if (err.status === 401) return telaLogin(); toast('Erro ao buscar os dados: ' + (err.message || err)); }
   }
 
   function desenhar() {
@@ -446,13 +449,12 @@ async function telaAnalista() {
 
 function telaLogin() {
   app.innerHTML = `<form class="card" id="l-f" style="max-width:420px;margin:24px auto">
-    <h1>Entrar como analista</h1><p class="muted small">Use o e-mail e a senha cadastrados no Supabase (Authentication &gt; Users).</p>
-    <label for="l-mail">E-mail</label><input id="l-mail" type="email" autocomplete="username" required>
-    <label for="l-pass" style="margin-top:8px">Senha</label><input id="l-pass" type="password" autocomplete="current-password" required>
-    <button class="pri wide" style="margin-top:12px">Entrar</button></form>`;
+    <h1>Entrar como analista</h1><p class="muted small">Use a senha da analista de inventário. O primeiro acesso do dia pode levar até 1 minuto enquanto o servidor acorda.</p>
+    <label for="l-pass">Senha</label><input id="l-pass" type="password" autocomplete="current-password" required>
+    <button class="pri wide" style="margin-top:12px" id="l-btn">Entrar</button></form>`;
   $('#l-f').onsubmit = async e => {
-    e.preventDefault();
-    try { await DB.entrar($('#l-mail').value.trim(), $('#l-pass').value); telaAnalista(); } catch (err) { toast('Não foi possível entrar: ' + err.message); }
+    e.preventDefault(); const b = $('#l-btn'); b.disabled = true; b.textContent = 'Entrando…';
+    try { await DB.entrar('', $('#l-pass').value); telaAnalista(); } catch (err) { toast('Não foi possível entrar: ' + err.message); b.disabled = false; b.textContent = 'Entrar'; }
   };
 }
 

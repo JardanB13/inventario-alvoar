@@ -41,47 +41,72 @@ O botão **Enviar por e-mail** monta o assunto e o texto com o resumo e os itens
 ## Estrutura do repositório
 
 ```
-index.html            página única (conferente e analista)
-app.js                toda a lógica
-app.css               visual
-config.js             onde se conecta o banco de dados
-supabase/schema.sql   tabelas, segurança e visão de criticidade
-dados/produtos-exemplo.csv   modelo para importar o cadastro de produtos
+index.html, app.js, app.css   o site (conferente e analista), publicado no GitHub Pages
+config.js                     API_URL: endereço da API no Render
+api/main.py                   API em FastAPI que grava no banco Neon (tabelas inv_)
+Dockerfile, render.yaml       publicação da API no Render (plano grátis)
+requirements.txt              dependências da API
+.env.example                  variáveis de ambiente da API
+dados/produtos-exemplo.csv    modelo para importar o cadastro de produtos
 ```
+
+## Arquitetura
+
+O padrão é o mesmo do `controle-paletes` e do `disponibilidade-frota`:
+
+- **Banco:** PostgreSQL no Neon, o mesmo banco dos outros sistemas. As tabelas deste usam o prefixo `inv_` (`inv_produtos` e `inv_contagens`) e são criadas sozinhas na primeira vez que a API sobe.
+- **API:** FastAPI no Render, com Docker e plano grátis. A API também serve o site, então o sistema funciona inteiro pelo endereço do Render.
+- **Site:** GitHub Pages. Ele chama a API, que só aceita chamadas das origens em `ORIGENS_PERMITIDAS`.
+
+| Rota | Quem usa | Login |
+|---|---|---|
+| `GET /api/produtos` | Conferentes (descrição do material) | Não |
+| `POST /api/contagens` | Conferentes (envio da contagem) | Não |
+| `POST /api/login` | Analista | Senha `SENHA_ANALISTA` |
+| `GET /api/contagens`, `DELETE /api/contagens/{id}`, `POST /api/produtos` | Analista | Token do login (12 horas) |
+| `GET /saude` | Render (checagem) | Não |
 
 ## Como colocar no ar
 
-### 1. Testar em modo demonstração
+### 1. API no Render
 
-Sem configurar nada, o sistema roda em **modo demonstração**: os dados ficam só no navegador. Abra `index.html` por um servidor local, por exemplo `python -m http.server`, e use as três telas no mesmo navegador.
+1. No Render, escolha **New > Blueprint** e selecione este repositório. O `render.yaml` já traz tudo.
+2. Preencha as variáveis:
+   - `DATABASE_URL`: a connection string do Neon, a mesma da frota e dos paletes.
+   - `SENHA_ANALISTA`: a senha da analista.
+3. Depois do deploy, abra `https://<servico>.onrender.com/saude`. Ele deve responder `{"ok":true,"banco":"postgresql"}`.
 
-### 2. Banco de dados (Supabase, plano gratuito)
+### 2. Site no GitHub Pages
 
-1. Crie um projeto em [supabase.com](https://supabase.com).
-2. Em **SQL Editor**, cole e rode `supabase/schema.sql`.
-3. Em **Authentication > Users**, crie o usuário da analista com e-mail e senha.
-4. Em **Project Settings > API**, copie a **Project URL** e a chave **anon public** para `config.js`.
-
-### 3. Publicar no GitHub Pages
-
-1. Suba esta pasta para um repositório no GitHub.
-2. Vá em **Settings > Pages**, escolha **Deploy from a branch**, branch `main` e pasta `/ (root)`.
-3. O endereço fica `https://<usuario>.github.io/<repositorio>/`.
+1. Em `config.js`, coloque o endereço do Render em `API_URL`.
+2. Em **Settings > Pages**, escolha a branch `main`, pasta `/ (root)`.
+3. Endereços:
    - Conferente 1: `…/#conferente-1`
    - Conferente 2: `…/#conferente-2`
    - Analista: `…/#analista`
-4. No celular do conferente, abra o link e use **Adicionar à tela inicial** para virar um ícone de aplicativo.
+4. No celular, abra o link e use **Adicionar à tela inicial**.
 
-### 4. Cadastro de produtos
+No plano grátis, o Render "dorme" depois de 15 minutos sem uso. O primeiro acesso do dia pode levar até 1 minuto. Enquanto isso, o celular do conferente guarda os itens e envia quando a API responder.
+
+### Teste local
+
+```
+pip install -r requirements.txt
+uvicorn api.main:app --reload
+```
+
+Sem `DATABASE_URL`, a API usa SQLite em `dados/inventario.db`. Com `API_URL` vazio no `config.js`, o site roda em modo demonstração, com os dados só no navegador.
+
+### Cadastro de produtos
 
 Na tela da analista, aba **Produtos**, importe um CSV ou Excel com as colunas `codigo`, `descricao`, `armazem` (FRIO ou SECO), `vida_util_dias` e `un_por_caixa`. O arquivo `dados/produtos-exemplo.csv` serve de modelo. As vidas úteis desse arquivo foram estimadas a partir da planilha de criticidade e precisam ser confirmadas.
 
 ## Segurança
 
-- Os conferentes **não fazem login**: só leem o cadastro de produtos e inserem contagens. Não conseguem ler nem apagar contagens de ninguém.
-- A analista entra com e-mail e senha e pode ler, excluir linhas e editar o cadastro.
-- A chave `anon` no `config.js` é pública por natureza. Quem protege os dados são as regras do `schema.sql`.
-- Quem tiver o link do conferente consegue enviar contagens. Para uso real, a próxima etapa é um login simples (PIN) por conferente.
+- Os conferentes não fazem login: só leem o cadastro de produtos e enviam contagens. Não conseguem ler nem apagar contagens.
+- A analista entra com a senha `SENHA_ANALISTA` e recebe um token que vale 12 horas.
+- A connection string do Neon e a senha ficam só nas variáveis do Render, nunca no código.
+- Quem tiver o link do conferente consegue enviar contagens. Para uso real, a próxima etapa é um PIN por conferente.
 
 ## Pontos a confirmar
 
@@ -94,5 +119,5 @@ Na tela da analista, aba **Produtos**, importe um CSV ou Excel com as colunas `c
 
 - Leitura do código de barras pela câmera do celular
 - Recontagem: comparar a contagem dos dois conferentes no mesmo material
-- Envio do e-mail com anexo direto pelo sistema (função no Supabase)
+- Envio do e-mail com anexo direto pelo sistema
 - Comparar com o estoque do sistema (MB52) e calcular a diferença
