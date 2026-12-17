@@ -56,6 +56,7 @@ produtos = Table(
     Column("armazem", String(10)),
     Column("vida_util_dias", Integer),
     Column("un_por_caixa", Integer),
+    Column("un_por_palete", Integer),
     Column("atualizado_em", DateTime(timezone=True)),
 )
 
@@ -65,9 +66,12 @@ contagens = Table(
     Column("inventario_data", Date, nullable=False, index=True),
     Column("conferente", String(60), nullable=False),
     Column("armazem", String(10), nullable=False),
+    Column("pagina", Integer),            # página da folha
+    Column("numero", Integer),            # Nº da linha na folha
     Column("material", String(40), nullable=False),
     Column("descricao", Text),
     Column("item_novo", Boolean, nullable=False, default=False),
+    Column("qtd_paletes", Numeric),
     Column("qtd_caixas", Numeric),
     Column("qtd_unidades", Numeric),
     Column("validade", Date, index=True),
@@ -77,6 +81,18 @@ contagens = Table(
 )
 
 meta.create_all(engine)
+
+# Migração: colunas que entraram depois da primeira versão (tabelas já criadas no Neon)
+_NOVAS = [("inv_produtos", "un_por_palete", "INTEGER"), ("inv_contagens", "pagina", "INTEGER"),
+          ("inv_contagens", "numero", "INTEGER"), ("inv_contagens", "qtd_paletes", "NUMERIC")]
+with engine.begin() as _c:
+    for _t, _col, _tipo in _NOVAS:
+        if EH_PG:
+            _c.exec_driver_sql(f"ALTER TABLE {_t} ADD COLUMN IF NOT EXISTS {_col} {_tipo}")
+        else:
+            _cols = {r[1] for r in _c.exec_driver_sql(f"PRAGMA table_info({_t})")}
+            if _col not in _cols:
+                _c.exec_driver_sql(f"ALTER TABLE {_t} ADD COLUMN {_col} {_tipo}")
 
 def _insert(tabela):
     return pg_insert(tabela) if EH_PG else sqlite_insert(tabela)
@@ -88,15 +104,19 @@ class Produto(BaseModel):
     armazem: Optional[str] = None
     vida_util_dias: Optional[int] = Field(default=None, gt=0)
     un_por_caixa: Optional[int] = Field(default=None, gt=0)
+    un_por_palete: Optional[int] = Field(default=None, gt=0)
 
 class Contagem(BaseModel):
     id: str = Field(min_length=8, max_length=64)
     inventario_data: date
     conferente: str = Field(min_length=1, max_length=60)
     armazem: str = Field(min_length=1, max_length=10)
+    pagina: Optional[int] = Field(default=None, ge=0)
+    numero: Optional[int] = Field(default=None, ge=0)
     material: str = Field(min_length=1, max_length=40)
     descricao: Optional[str] = None
     item_novo: bool = False
+    qtd_paletes: Optional[float] = Field(default=None, ge=0)
     qtd_caixas: Optional[float] = Field(default=None, ge=0)
     qtd_unidades: Optional[float] = Field(default=None, ge=0)
     validade: Optional[date] = None
@@ -161,7 +181,7 @@ def salvar_produtos(lista: list[Produto]):
         for i in range(0, len(linhas), 500):
             st = _insert(produtos).values(linhas[i:i + 500])
             st = st.on_conflict_do_update(index_elements=["codigo"], set_={
-                k: st.excluded[k] for k in ("descricao", "armazem", "vida_util_dias", "un_por_caixa", "atualizado_em")})
+                k: st.excluded[k] for k in ("descricao", "armazem", "vida_util_dias", "un_por_caixa", "un_por_palete", "atualizado_em")})
             c.execute(st)
     return {"salvos": len(linhas)}
 
@@ -174,12 +194,12 @@ def receber_contagens(lista: list[Contagem]):
     agora = datetime.now(timezone.utc)
     linhas = []
     for x in lista:
-        if x.qtd_caixas is None and x.qtd_unidades is None:
-            raise HTTPException(422, f"Material {x.material}: informe caixas ou unidades")
+        if x.qtd_paletes is None and x.qtd_caixas is None and x.qtd_unidades is None:
+            raise HTTPException(422, f"Material {x.material}: informe palete, caixas ou unidades")
         linhas.append({**x.model_dump(), "enviado_em": agora})
     with engine.begin() as c:
-        c.execute(_insert(contagens).values(linhas).on_conflict_do_nothing(index_elements=["id"]))
-    return {"recebidos": len(linhas)}
+        novos = c.execute(_insert(contagens).values(linhas).on_conflict_do_nothing(index_elements=["id"])).rowcount
+    return {"recebidos": len(linhas), "novos": max(novos or 0, 0)}
 
 @app.get("/api/contagens", dependencies=[Depends(exige_analista)])
 def listar_contagens(data: Optional[date] = None):
