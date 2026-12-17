@@ -615,20 +615,43 @@ async function lerTabela(file) {
     const sep = (l0.match(/;/g) || []).length >= (l0.match(/,/g) || []).length ? ';' : ',';
     return txt.split(/\r?\n/).filter(l => l.trim()).map(l => { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map(s => s.trim()); });
   }
-  await carregaExcel();
-  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
-  const ws = wb.getWorksheet('Contagem') || wb.worksheets[0]; const out = [];
-  ws.eachRow({ includeEmpty: false }, row => {
-    const v = [];
-    row.eachCell({ includeEmpty: true }, (c, i) => {
-      let x = c.value;
-      if (x instanceof Date) x = `${x.getUTCFullYear()}-${pad(x.getUTCMonth() + 1)}-${pad(x.getUTCDate())}`;
-      else if (x && typeof x === 'object') x = x.result ?? x.text ?? x.richText?.map(t => t.text).join('') ?? '';
-      v[i - 1] = x;
+  const buf = await file.arrayBuffer();
+  // Leitor principal: ExcelJS. Se o arquivo tiver algo que ele não entende (comentários, formatos de outros programas, .xls),
+  // usa o SheetJS, que lê praticamente qualquer planilha.
+  try {
+    await carregaExcel();
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
+    const ws = wb.getWorksheet('Contagem') || wb.worksheets[0]; const out = [];
+    ws.eachRow({ includeEmpty: false }, row => {
+      const v = [];
+      row.eachCell({ includeEmpty: true }, (c, i) => {
+        let x = c.value;
+        if (x instanceof Date) x = isoUTC(x);
+        else if (x && typeof x === 'object') { x = x.result ?? x.text ?? x.richText?.map(t => t.text).join('') ?? ''; if (x instanceof Date) x = isoUTC(x); }
+        v[i - 1] = x;
+      });
+      out.push(v);
     });
-    out.push(v);
-  });
-  return out;
+    return out;
+  } catch (e) {
+    console.warn('ExcelJS não leu o arquivo, tentando SheetJS:', e);
+    await carregaSheetJS();
+    const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+    const ws = wb.Sheets['Contagem'] || wb.Sheets[wb.SheetNames[0]];
+    return XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: false })
+      .map(l => l.map(x => x instanceof Date ? isoSheet(x) : x));
+  }
+}
+const isoUTC = x => `${x.getUTCFullYear()}-${pad(x.getUTCMonth() + 1)}-${pad(x.getUTCDate())}`;
+// SheetJS devolve datas no fuso local; arredonda para o dia mais próximo para não perder um dia
+const isoSheet = x => { const d = new Date(x.getTime() + 12 * 3600e3); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+let sheetP = null;
+function carregaSheetJS() {
+  if (window.XLSX) return Promise.resolve();
+  return sheetP || (sheetP = new Promise((ok, falha) => {
+    const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+    sc.onload = ok; sc.onerror = () => { sheetP = null; falha(new Error('não foi possível baixar o leitor de planilhas')); }; document.head.append(sc);
+  }));
 }
 
 // Converte as linhas do arquivo do conferente (ou CSV equivalente) em contagens
