@@ -380,7 +380,7 @@ async function telaAnalista() {
 
   function enriquecer(r) {
     const p = PRODUTOS.get(String(r.material));
-    return { ...r, prod: p, descricao: r.descricao || p?.descricao || '', total: qtdTotal(r, p), crit: criticidade(r.validade, p) };
+    return { ...r, prod: p, item_novo: !p, descricao: p?.descricao || r.descricao || '', total: qtdTotal(r, p), crit: criticidade(r.validade, p) };
   }
   function filtrados() {
     const q = f.busca.trim().toLowerCase();
@@ -680,7 +680,7 @@ function linhasParaContagens(linhas) {
     const pag = num(g(l, I.pag)), nro = num(g(l, I.nro));
     const id = String(g(l, I.id) ?? '').trim() || `imp-${conf}-${inv}-${pag ?? 0}-${nro ?? k}-${cod}`.replace(/\s+/g, '_').slice(0, 64);
     rows.push({ id, inventario_data: inv, conferente: conf, armazem: arm, pagina: pag, numero: nro, material: cod,
-      descricao: String(g(l, I.desc) ?? '').trim() || p?.descricao || null, item_novo: !p, qtd_paletes: pal, qtd_caixas: cx, qtd_unidades: un,
+      descricao: p?.descricao || String(g(l, I.desc) ?? '').trim().replace(/^\(item.*\)$/i, '') || null, item_novo: !p, qtd_paletes: pal, qtd_caixas: cx, qtd_unidades: un,
       validade: val, obs: String(g(l, I.obs) ?? '').trim() || null, anotado_em: String(g(l, I.anot) ?? '').trim() || null });
   });
   return { rows, erros };
@@ -714,7 +714,7 @@ async function exportarExcel(lista, nome) {
   toast('Gerando planilha…');
   try { await carregaExcel(); } catch (e) { return toast(e.message); }
   const c = cfgAnalista();
-  const rows = lista.map(r => { const p = PRODUTOS.get(String(r.material)); return { ...r, descricao: r.descricao || p?.descricao || '', total: qtdTotal(r, p), crit: criticidade(r.validade, p) }; });
+  const rows = lista.map(r => { const p = PRODUTOS.get(String(r.material)); return { ...r, item_novo: !p, descricao: p?.descricao || r.descricao || '', total: qtdTotal(r, p), crit: criticidade(r.validade, p) }; });
   const wb = new ExcelJS.Workbook(); wb.creator = 'Inventário Alvoar';
   const codNum = m => isNaN(+m) ? m : +m;
 
