@@ -52,17 +52,19 @@ function parseData(txt, refIso) {
 }
 
 /* ---------- criticidade e total ---------- */
-const cfgAnalista = () => Object.assign({ critico: 20, atencao: 35, diasCritico: 15, diasAtencao: 45, centro: '', depFRIO: '', depSECO: '', email: '' }, LS.get('inv.cfg', {}));
+// Regra da planilha (ContFifo): % da vida útil JÁ USADA. Atenção acima de 20%, crítico acima de 35%.
+const cfgAnalista = () => Object.assign({ usoAtencao: 20, usoCritico: 35, diasCritico: 15, diasAtencao: 45, centro: '', depFRIO: '', depSECO: '', email: '' }, LS.get('inv.cfg', {}));
 const NIVEL_TXT = { vencido: 'Vencido', critico: 'Crítico', atencao: 'Atenção', ok: 'OK' };
 function criticidade(validade, prod, refIso) {
   if (!validade) return { dias: null, pct: null, nivel: null };
   const c = cfgAnalista();
   const dias = diasEntre(refIso || hoje(), validade);
   const vu = Number(prod?.vida_util_dias) || 0;
-  const pct = vu ? Math.max(0, dias / vu) : null;
+  const pct = vu ? Math.max(0, dias / vu) : null; // fração da vida útil que resta
+  const usado = pct == null ? null : (1 - pct) * 100;
   let nivel;
   if (dias < 0) nivel = 'vencido';
-  else if (pct != null) nivel = pct * 100 < c.critico ? 'critico' : pct * 100 < c.atencao ? 'atencao' : 'ok';
+  else if (usado != null) nivel = usado > c.usoCritico ? 'critico' : usado > c.usoAtencao ? 'atencao' : 'ok';
   else nivel = dias <= c.diasCritico ? 'critico' : dias <= c.diasAtencao ? 'atencao' : 'ok';
   return { dias, pct, nivel };
 }
@@ -586,11 +588,11 @@ async function telaAnalista() {
     const c = cfgAnalista();
     corpo.innerHTML = `<form class="card" id="cfg-f">
       <h2 style="margin-top:0">Cores de dias para vencer</h2>
-      <p class="muted small">Produto sem vida útil cadastrada usa os dias. Com vida útil, usa o % que resta.</p>
+      <p class="muted small">Regra da planilha: % da vida útil já usada (shelf life utilizado), com a vida útil da planilha do SKU. Produto sem vida útil cadastrada usa os dias.</p>
       <div class="row"><div><label for="cfg-dc">Crítico até (dias)</label><input id="cfg-dc" inputmode="numeric" value="${c.diasCritico}"></div>
       <div><label for="cfg-da">Atenção até (dias)</label><input id="cfg-da" inputmode="numeric" value="${c.diasAtencao}"></div>
-      <div><label for="cfg-crit">Crítico abaixo de (% vida útil)</label><input id="cfg-crit" inputmode="numeric" value="${c.critico}"></div>
-      <div><label for="cfg-aten">Atenção abaixo de (% vida útil)</label><input id="cfg-aten" inputmode="numeric" value="${c.atencao}"></div></div>
+      <div><label for="cfg-crit">Crítico acima de (% vida útil usada)</label><input id="cfg-crit" inputmode="numeric" value="${c.usoCritico}"></div>
+      <div><label for="cfg-aten">Atenção acima de (% vida útil usada)</label><input id="cfg-aten" inputmode="numeric" value="${c.usoAtencao}"></div></div>
       <h2>Exportação para a planilha de totalização</h2>
       <div class="row"><div><label for="cfg-centro">Centro</label><input id="cfg-centro" value="${esc(c.centro)}" placeholder="Ex.: C035"></div>
       ${(CFG.ARMAZENS || []).map(a => `<div><label for="cfg-dep-${esc(a)}">Depósito do ${esc(a)}</label><input id="cfg-dep-${esc(a)}" value="${esc(c['dep' + a] || '')}" placeholder="Ex.: PACB"></div>`).join('')}</div>
@@ -599,7 +601,7 @@ async function telaAnalista() {
       <button class="pri" style="margin-top:12px">Salvar configurações</button></form>`;
     $('#cfg-f').onsubmit = e => {
       e.preventDefault();
-      const n = { diasCritico: +$('#cfg-dc').value || 15, diasAtencao: +$('#cfg-da').value || 45, critico: +$('#cfg-crit').value || 20, atencao: +$('#cfg-aten').value || 35, centro: $('#cfg-centro').value.trim(), email: $('#cfg-mail').value.trim() };
+      const n = { diasCritico: +$('#cfg-dc').value || 15, diasAtencao: +$('#cfg-da').value || 45, usoCritico: +$('#cfg-crit').value || 35, usoAtencao: +$('#cfg-aten').value || 20, centro: $('#cfg-centro').value.trim(), email: $('#cfg-mail').value.trim() };
       (CFG.ARMAZENS || []).forEach(a => n['dep' + a] = $(`#cfg-dep-${a}`).value.trim());
       LS.set('inv.cfg', n); dados = dados.map(enriquecer); toast('Configurações salvas');
     };

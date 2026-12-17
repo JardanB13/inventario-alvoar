@@ -1,6 +1,6 @@
 // Guarda a tela do sistema no celular: abre na hora, mesmo com o servidor dormindo ou sem sinal.
 // Os dados (/api) nunca são guardados aqui: sempre vão direto para o servidor.
-const CACHE = 'inventario-alvoar-v10';
+const CACHE = 'inventario-alvoar-v11';
 const TELA = ['./', 'index.html', 'app.js', 'app.css', 'config.js', 'manifest.webmanifest', 'icon-192.png'];
 
 self.addEventListener('install', e => {
