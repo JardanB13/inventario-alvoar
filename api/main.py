@@ -1,0 +1,211 @@
+"""API do Inventário Alvoar.
+
+Mesmo padrão dos outros sistemas (controle-paletes, disponibilidade-frota):
+FastAPI + SQLAlchemy + PostgreSQL no Neon. As tabelas usam o prefixo inv_ para
+conviver no mesmo banco. Sem DATABASE_URL, usa SQLite local (bom para teste).
+
+Também serve o site (index.html, app.js...) na raiz, então o sistema inteiro
+funciona só com o endereço do Render. O GitHub Pages continua funcionando e
+chama esta API (CORS liberado para as origens em ORIGENS_PERMITIDAS).
+"""
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from pydantic import BaseModel, Field
+from sqlalchemy import (Boolean, Column, Date, DateTime, Integer, MetaData, Numeric, String, Table, Text,
+                        create_engine, delete, select)
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+RAIZ = Path(__file__).resolve().parent.parent
+
+# ---------- configuração ----------
+def _url_banco() -> str:
+    url = os.getenv("DATABASE_URL", "").strip()
+    if not url:
+        (RAIZ / "dados").mkdir(exist_ok=True)
+        return f"sqlite:///{RAIZ / 'dados' / 'inventario.db'}"
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+SENHA_ANALISTA = os.getenv("SENHA_ANALISTA", "")
+SEGREDO = os.getenv("SEGREDO_SESSAO", "troque-este-segredo-em-producao")
+ORIGENS = [o.strip() for o in os.getenv("ORIGENS_PERMITIDAS", "https://jardanb13.github.io").split(",") if o.strip()]
+VALIDADE_LOGIN_S = 60 * 60 * 12  # 12 horas
+
+engine = create_engine(_url_banco(), pool_pre_ping=True, future=True)
+EH_PG = engine.dialect.name == "postgresql"
+meta = MetaData()
+
+produtos = Table(
+    "inv_produtos", meta,
+    Column("codigo", String(40), primary_key=True),
+    Column("descricao", Text, nullable=False),
+    Column("armazem", String(10)),
+    Column("vida_util_dias", Integer),
+    Column("un_por_caixa", Integer),
+    Column("atualizado_em", DateTime(timezone=True)),
+)
+
+contagens = Table(
+    "inv_contagens", meta,
+    Column("id", String(64), primary_key=True),  # gerado no celular: reenviar não duplica
+    Column("inventario_data", Date, nullable=False, index=True),
+    Column("conferente", String(60), nullable=False),
+    Column("armazem", String(10), nullable=False),
+    Column("material", String(40), nullable=False),
+    Column("descricao", Text),
+    Column("item_novo", Boolean, nullable=False, default=False),
+    Column("qtd_caixas", Numeric),
+    Column("qtd_unidades", Numeric),
+    Column("validade", Date, index=True),
+    Column("obs", Text),
+    Column("anotado_em", DateTime(timezone=True)),
+    Column("enviado_em", DateTime(timezone=True), nullable=False),
+)
+
+meta.create_all(engine)
+
+def _insert(tabela):
+    return pg_insert(tabela) if EH_PG else sqlite_insert(tabela)
+
+# ---------- modelos ----------
+class Produto(BaseModel):
+    codigo: str = Field(min_length=1, max_length=40)
+    descricao: str = Field(min_length=1)
+    armazem: Optional[str] = None
+    vida_util_dias: Optional[int] = Field(default=None, gt=0)
+    un_por_caixa: Optional[int] = Field(default=None, gt=0)
+
+class Contagem(BaseModel):
+    id: str = Field(min_length=8, max_length=64)
+    inventario_data: date
+    conferente: str = Field(min_length=1, max_length=60)
+    armazem: str = Field(min_length=1, max_length=10)
+    material: str = Field(min_length=1, max_length=40)
+    descricao: Optional[str] = None
+    item_novo: bool = False
+    qtd_caixas: Optional[float] = Field(default=None, ge=0)
+    qtd_unidades: Optional[float] = Field(default=None, ge=0)
+    validade: Optional[date] = None
+    obs: Optional[str] = None
+    anotado_em: Optional[datetime] = None
+
+class Login(BaseModel):
+    senha: str
+
+# ---------- app ----------
+app = FastAPI(title="Inventário Alvoar", docs_url=None, redoc_url=None)
+app.add_middleware(CORSMiddleware, allow_origins=ORIGENS, allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+                   allow_headers=["Content-Type", "Authorization"])
+assinador = URLSafeTimedSerializer(SEGREDO, salt="analista")
+
+def exige_analista(authorization: str = Header(default="")) -> None:
+    token = authorization.removeprefix("Bearer ").strip()
+    try:
+        assinador.loads(token, max_age=VALIDADE_LOGIN_S)
+    except (BadSignature, SignatureExpired):
+        raise HTTPException(401, "Entre novamente como analista")
+
+def _json(linha) -> dict:
+    d = dict(linha._mapping)
+    for k, v in d.items():
+        if isinstance(v, (date, datetime)):
+            d[k] = v.isoformat()
+        elif v is not None and k.startswith("qtd_"):
+            d[k] = float(v)
+    return d
+
+@app.get("/saude")
+def saude():
+    with engine.connect() as c:
+        c.execute(select(1))
+    return {"ok": True, "banco": engine.dialect.name}
+
+@app.post("/api/login")
+def login(dados: Login):
+    if not SENHA_ANALISTA:
+        raise HTTPException(503, "Senha da analista não configurada no servidor (SENHA_ANALISTA)")
+    if dados.senha != SENHA_ANALISTA:
+        raise HTTPException(401, "Senha incorreta")
+    return {"token": assinador.dumps({"papel": "analista", "u": uuid.uuid4().hex[:8]})}
+
+@app.get("/api/sessao", dependencies=[Depends(exige_analista)])
+def sessao():
+    return {"ok": True}
+
+@app.get("/api/produtos")
+def listar_produtos():
+    with engine.connect() as c:
+        return [_json(l) for l in c.execute(select(produtos).order_by(produtos.c.codigo))]
+
+@app.post("/api/produtos", dependencies=[Depends(exige_analista)])
+def salvar_produtos(lista: list[Produto]):
+    if not lista:
+        return {"salvos": 0}
+    agora = datetime.now(timezone.utc)
+    linhas = [{**p.model_dump(), "codigo": p.codigo.strip(), "armazem": (p.armazem or None), "atualizado_em": agora} for p in lista]
+    with engine.begin() as c:
+        for i in range(0, len(linhas), 500):
+            st = _insert(produtos).values(linhas[i:i + 500])
+            st = st.on_conflict_do_update(index_elements=["codigo"], set_={
+                k: st.excluded[k] for k in ("descricao", "armazem", "vida_util_dias", "un_por_caixa", "atualizado_em")})
+            c.execute(st)
+    return {"salvos": len(linhas)}
+
+@app.post("/api/contagens")
+def receber_contagens(lista: list[Contagem]):
+    if not lista:
+        return {"recebidos": 0}
+    if len(lista) > 2000:
+        raise HTTPException(413, "Envie no máximo 2000 linhas por vez")
+    agora = datetime.now(timezone.utc)
+    linhas = []
+    for x in lista:
+        if x.qtd_caixas is None and x.qtd_unidades is None:
+            raise HTTPException(422, f"Material {x.material}: informe caixas ou unidades")
+        linhas.append({**x.model_dump(), "enviado_em": agora})
+    with engine.begin() as c:
+        c.execute(_insert(contagens).values(linhas).on_conflict_do_nothing(index_elements=["id"]))
+    return {"recebidos": len(linhas)}
+
+@app.get("/api/contagens", dependencies=[Depends(exige_analista)])
+def listar_contagens(data: Optional[date] = None):
+    q = select(contagens).order_by(contagens.c.enviado_em.desc())
+    if data:
+        q = q.where(contagens.c.inventario_data == data)
+    with engine.connect() as c:
+        return [_json(l) for l in c.execute(q)]
+
+@app.delete("/api/contagens/{id_}", dependencies=[Depends(exige_analista)])
+def excluir_contagem(id_: str):
+    with engine.begin() as c:
+        n = c.execute(delete(contagens).where(contagens.c.id == id_)).rowcount
+    if not n:
+        raise HTTPException(404, "Linha não encontrada")
+    return {"excluidos": n}
+
+# ---------- site (mesmos arquivos do GitHub Pages) ----------
+ARQUIVOS = {"index.html", "app.js", "app.css", "config.js"}
+
+@app.get("/")
+def raiz():
+    return FileResponse(RAIZ / "index.html")
+
+@app.get("/{nome}")
+def arquivo(nome: str):
+    if nome not in ARQUIVOS:
+        raise HTTPException(404)
+    return FileResponse(RAIZ / nome)
