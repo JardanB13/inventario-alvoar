@@ -2,7 +2,7 @@
 // API_URL: endereço da API no Render (banco Neon). Deixe vazio para o MODO DEMONSTRAÇÃO
 // (dados salvos só neste navegador).
 window.INV_CONFIG = {
-  API_URL: '',
+  API_URL: 'https://inventario-alvoar.onrender.com',
 
   // Nomes que aparecem na tela inicial. Pode trocar por nomes reais depois.
   CONFERENTES: ['Conferente 1', 'Conferente 2'],
