@@ -119,6 +119,8 @@ def _carregar_sku():
             vistos.add(cod)
             linhas.append({"codigo": cod, "descricao": (r.get("descricao") or cod).strip() or cod,
                            "un_por_caixa": n(r.get("un_por_caixa") or ""), "un_por_palete": n(r.get("un_por_palete") or ""),
+                           "vida_util_dias": n(r.get("vida_util_dias") or ""),
+                           "armazem": ((r.get("armazem") or "").strip().upper() if (r.get("armazem") or "").strip().upper() in ("FRIO", "SECO") else None),
                            "atualizado_em": datetime.now(timezone.utc)})
     if not linhas:
         return
@@ -129,7 +131,9 @@ def _carregar_sku():
             st = st.on_conflict_do_update(index_elements=["codigo"], set_={
                 "descricao": func.coalesce(produtos.c.descricao, st.excluded.descricao),
                 "un_por_caixa": func.coalesce(produtos.c.un_por_caixa, st.excluded.un_por_caixa),
-                "un_por_palete": func.coalesce(produtos.c.un_por_palete, st.excluded.un_por_palete)})
+                "un_por_palete": func.coalesce(produtos.c.un_por_palete, st.excluded.un_por_palete),
+                "vida_util_dias": func.coalesce(produtos.c.vida_util_dias, st.excluded.vida_util_dias),
+                "armazem": func.coalesce(produtos.c.armazem, st.excluded.armazem)})
             c.execute(st)
 
 try:
