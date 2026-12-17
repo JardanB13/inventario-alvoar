@@ -339,7 +339,7 @@ async function telaAnalista() {
 
   app.innerHTML = `
   <div class="painel-top">
-    <div class="marca"><span class="logo">alvoar</span><span class="sub">lácteos</span></div>
+    <div class="marca"><span class="logo">Alvoar</span><span class="sub">lácteos</span></div>
     <h1>Painel de Controle</h1>
     <div class="dia" id="a-hoje"></div>
   </div>
@@ -508,25 +508,54 @@ async function telaAnalista() {
   }
 
   function abaProdutos(corpo) {
+    if (!window.PF) window.PF = { busca: '', arm: '', sit: '', aberto: false };
     const lst = [...PRODUTOS.values()].sort((a, b) => String(a.codigo).localeCompare(String(b.codigo)));
     corpo.innerHTML = `<div class="card">
       <p>O cadastro dá a descrição ao conferente e calcula o <b>Total</b> (palete × un/palete + caixas × un/caixa + unidades). Importe um CSV ou Excel com as colunas <b>codigo</b>, <b>descricao</b>, <b>armazem</b>, <b>un_por_caixa</b>, <b>un_por_palete</b> e <b>vida_util_dias</b> (só código e descrição são obrigatórios).</p>
       <div class="row"><div><label for="p-arq">Importar produtos</label><input type="file" id="p-arq" accept=".csv,.xlsx,.xlsm"></div>
       <button id="p-modelo" style="flex:0 1 auto">Baixar modelo</button>
       <button id="p-salvar" class="pri" style="flex:0 1 auto">Salvar alterações da tabela</button></div></div>
-      <p class="muted small">${lst.length} produtos cadastrados. Edite direto na tabela e clique em Salvar.</p>
-      <div class="scroll painel"><table><thead><tr><th>Código</th><th>Descrição</th><th>Armazém</th><th class="num">Un. por caixa</th><th class="num">Un. por palete</th><th class="num">Vida útil (dias)</th></tr></thead><tbody>
-      ${lst.map(p => `<tr data-c="${esc(p.codigo)}"><td class="prod">${esc(p.codigo)}</td><td>${esc(p.descricao)}</td>
+      <div class="card filtros-prod"><div class="row">
+        <div style="flex:2 1 220px"><label for="pf-busca">Filtrar por código ou descrição</label><input id="pf-busca" placeholder="Ex.: 402575, YOBEM, COALHADA" value="${esc(PF.busca)}"></div>
+        <div><label for="pf-arm">Armazém</label><select id="pf-arm"><option value="">Todos</option>${(CFG.ARMAZENS || []).map(a => `<option ${PF.arm === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}<option value="-" ${PF.arm === '-' ? 'selected' : ''}>Sem armazém</option></select></div>
+        <div><label for="pf-sit">Situação</label><select id="pf-sit"><option value="">Todos</option><option value="sem-cx" ${PF.sit === 'sem-cx' ? 'selected' : ''}>Sem un. por caixa</option><option value="sem-pal" ${PF.sit === 'sem-pal' ? 'selected' : ''}>Sem un. por palete</option><option value="ok" ${PF.sit === 'ok' ? 'selected' : ''}>Com fatores preenchidos</option></select></div>
+        <button id="pf-ok" class="pri" style="flex:0 1 auto;align-self:end">Mostrar produtos</button>
+        <button id="pf-limpar" style="flex:0 1 auto;align-self:end">Limpar</button></div></div>
+      <p class="muted small" id="pf-info"></p>
+      <div id="pf-lista"></div>`;
+    const linhaProd = p => `<tr data-c="${esc(p.codigo)}"><td class="prod">${esc(p.codigo)}</td><td>${esc(p.descricao)}</td>
         <td><select data-k="armazem"><option></option>${(CFG.ARMAZENS || []).map(a => `<option ${p.armazem === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></td>
-        <td><input data-k="un_por_caixa" inputmode="numeric" value="${esc(p.un_por_caixa ?? '')}"></td><td><input data-k="un_por_palete" inputmode="numeric" value="${esc(p.un_por_palete ?? '')}"></td><td><input data-k="vida_util_dias" inputmode="numeric" value="${esc(p.vida_util_dias ?? '')}"></td></tr>`).join('')}
-      </tbody></table></div>`;
+        <td><input data-k="un_por_caixa" inputmode="numeric" value="${esc(p.un_por_caixa ?? '')}"></td><td><input data-k="un_por_palete" inputmode="numeric" value="${esc(p.un_por_palete ?? '')}"></td><td><input data-k="vida_util_dias" inputmode="numeric" value="${esc(p.vida_util_dias ?? '')}"></td></tr>`;
+    const semAcento = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    function mostrar() {
+      PF.busca = $('#pf-busca').value.trim(); PF.arm = $('#pf-arm').value; PF.sit = $('#pf-sit').value; PF.aberto = true;
+      const termos = semAcento(PF.busca).split(/\s+/).filter(Boolean);
+      const vis = lst.filter(p => {
+        const txt = semAcento(p.codigo + ' ' + p.descricao);
+        if (termos.some(t => !txt.includes(t))) return false;
+        if (PF.arm === '-' ? p.armazem : PF.arm && p.armazem !== PF.arm) return false;
+        if (PF.sit === 'sem-cx' && p.un_por_caixa) return false;
+        if (PF.sit === 'sem-pal' && p.un_por_palete) return false;
+        if (PF.sit === 'ok' && !(p.un_por_caixa && p.un_por_palete)) return false;
+        return true;
+      });
+      const LIM = 300, mostra = vis.slice(0, LIM);
+      $('#pf-info').textContent = `${lst.length} produtos cadastrados · ${vis.length} no filtro` + (vis.length > LIM ? ` (mostrando os primeiros ${LIM}; refine a busca)` : '') + '. Edite direto na tabela e clique em Salvar.';
+      $('#pf-lista').innerHTML = vis.length ? `<div class="scroll painel"><table><thead><tr><th>Código</th><th>Descrição</th><th>Armazém</th><th class="num">Un. por caixa</th><th class="num">Un. por palete</th><th class="num">Vida útil (dias)</th></tr></thead><tbody>${mostra.map(linhaProd).join('')}</tbody></table></div>`
+        : '<p class="vazio">Nenhum produto encontrado com esse filtro.</p>';
+    }
+    $('#pf-ok').onclick = mostrar;
+    $('#pf-busca').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); mostrar(); } };
+    $('#pf-limpar').onclick = () => { $('#pf-busca').value = ''; $('#pf-arm').value = ''; $('#pf-sit').value = ''; PF.aberto = false; $('#pf-lista').innerHTML = ''; $('#pf-info').textContent = `${lst.length} produtos cadastrados. Use o filtro e clique em Mostrar produtos.`; };
+    if (PF.aberto) mostrar(); else $('#pf-info').textContent = `${lst.length} produtos cadastrados. Use o filtro e clique em Mostrar produtos.`;
     $('#p-modelo').onclick = () => {
       const base = lst.length ? lst : DEMO_PRODUTOS;
       const csv = '\ufeffcodigo;descricao;armazem;un_por_caixa;un_por_palete;vida_util_dias\n' + base.map(p => [p.codigo, p.descricao, p.armazem || '', p.un_por_caixa ?? '', p.un_por_palete ?? '', p.vida_util_dias ?? ''].join(';')).join('\n');
       baixar(new Blob([csv], { type: 'text/csv' }), 'produtos-inventario-alvoar.csv');
     };
     $('#p-salvar').onclick = async () => {
-      const rows = [...corpo.querySelectorAll('tr[data-c]')].map(tr => {
+      const trs = [...corpo.querySelectorAll('tr[data-c]')]; if (!trs.length) return toast('Mostre os produtos pelo filtro antes de salvar');
+      const rows = trs.map(tr => {
         const p = PRODUTOS.get(tr.dataset.c); const g = k => tr.querySelector(`[data-k=${k}]`).value.trim();
         return { codigo: p.codigo, descricao: p.descricao, armazem: g('armazem') || null, un_por_caixa: num(g('un_por_caixa')), un_por_palete: num(g('un_por_palete')), vida_util_dias: num(g('vida_util_dias')) };
       });
@@ -723,7 +752,7 @@ async function exportarExcel(lista, nome) {
   const AZUL = 'FF002060', AZUL_ESC = 'FF0B1F44', VERM = 'FFC00000', AZ_DIAS = 'FF000080', BORDA = { style: 'thin', color: { argb: 'FFBFBFBF' } };
   const bordas = { top: BORDA, left: BORDA, bottom: BORDA, right: BORDA };
   [6, 6, 13, 46, 11, 11, 11, 11, 12, 15].forEach((wd, i) => { w1.getColumn(i + 1).width = wd; });
-  w1.mergeCells('A1:C3'); Object.assign(w1.getCell('A1'), { value: 'alvoar', font: { name: 'Arial', size: 30, bold: true, color: { argb: 'FF1B1F5E' } }, alignment: { vertical: 'bottom', horizontal: 'left', indent: 1 } });
+  w1.mergeCells('A1:C3'); Object.assign(w1.getCell('A1'), { value: 'Alvoar', font: { name: 'Arial', size: 30, bold: true, color: { argb: 'FF1B1F5E' } }, alignment: { vertical: 'bottom', horizontal: 'left', indent: 1 } });
   w1.mergeCells('A4:C4'); Object.assign(w1.getCell('A4'), { value: 'lácteos', font: { name: 'Arial', size: 14, color: { argb: 'FF1B1F5E' } }, alignment: { vertical: 'top', horizontal: 'left', indent: 2 } });
   w1.mergeCells('D1:G4'); Object.assign(w1.getCell('D1'), { value: 'Painel de Controle', font: { name: 'Calibri', size: 30, bold: true }, alignment: { vertical: 'middle', horizontal: 'center' } });
   w1.mergeCells('I1:J1'); Object.assign(w1.getCell('I1'), { value: { formula: 'TODAY()', result: new Date(dUTC(hoje())) }, numFmt: 'dd-mmm-yy', font: { name: 'Arial', size: 10, bold: true }, alignment: { horizontal: 'center' } });
