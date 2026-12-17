@@ -198,14 +198,19 @@ def excluir_contagem(id_: str):
     return {"excluidos": n}
 
 # ---------- site (mesmos arquivos do GitHub Pages) ----------
-ARQUIVOS = {"index.html", "app.js", "app.css", "config.js"}
+ARQUIVOS = {"index.html", "app.js", "app.css", "config.js", "sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"}
 
 @app.get("/")
 def raiz():
-    return FileResponse(RAIZ / "index.html")
+    return FileResponse(RAIZ / "index.html", headers={"Cache-Control": "no-cache"})
+
+TIPOS = {".webmanifest": "application/manifest+json", ".js": "text/javascript"}
 
 @app.get("/{nome}")
 def arquivo(nome: str):
     if nome not in ARQUIVOS:
         raise HTTPException(404)
-    return FileResponse(RAIZ / nome)
+    tipo = TIPOS.get(Path(nome).suffix)
+    # sw.js e a página não ficam presos em cache do navegador: atualizações chegam na hora
+    cabecalhos = {"Cache-Control": "no-cache"} if nome in ("sw.js", "index.html", "config.js", "app.js") else {}
+    return FileResponse(RAIZ / nome, media_type=tipo, headers=cabecalhos)
