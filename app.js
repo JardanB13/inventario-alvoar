@@ -718,18 +718,48 @@ async function exportarExcel(lista, nome) {
   const wb = new ExcelJS.Workbook(); wb.creator = 'Inventário Alvoar';
   const codNum = m => isNaN(+m) ? m : +m;
 
-  const w1 = wb.addWorksheet('Painel de Controle');
-  w1.columns = [{ header: 'Pág', key: 'pag', width: 6 }, { header: 'Nº', key: 'nro', width: 6 }, { header: 'Produto', key: 'cod', width: 10 }, { header: 'Descrição', key: 'desc', width: 44 },
-    { header: 'Palete', key: 'pal', width: 8 }, { header: 'Caixas', key: 'cx', width: 8 }, { header: 'Unid.', key: 'un', width: 8 }, { header: 'Total', key: 'tot', width: 10, style: { numFmt: '#,##0' } },
-    { header: 'Válido até', key: 'val', width: 12, style: { numFmt: 'd/m/yy' } }, { header: 'Dias p Venc', key: 'dias', width: 12 }, { header: 'Criticidade', key: 'niv', width: 12 },
-    { header: 'Conferente', key: 'conf', width: 14 }, { header: 'Armazém', key: 'arm', width: 9 }, { header: 'Data inventário', key: 'dinv', width: 14, style: { numFmt: 'dd/mm/yyyy' } }, { header: 'Obs', key: 'obs', width: 24 }];
-  rows.forEach(r => {
-    const row = w1.addRow({ pag: r.pagina, nro: r.numero, cod: codNum(r.material), desc: r.descricao + (r.item_novo ? ' (item novo)' : ''), pal: r.qtd_paletes, cx: r.qtd_caixas, un: r.qtd_unidades,
-      tot: r.total, val: asDate(r.validade), dias: r.crit.dias != null ? `${r.crit.dias} dias` : '', niv: r.crit.nivel ? NIVEL_TXT[r.crit.nivel] : 'Sem validade', conf: r.conferente, arm: r.armazem, dinv: asDate(r.inventario_data), obs: r.obs });
-    row.getCell('cod').font = { bold: true };
-    if (r.crit.nivel) { row.getCell('dias').fill = fillXL(COR_DIAS[r.crit.nivel]); row.getCell('dias').font = { bold: true, color: { argb: r.crit.nivel === 'vencido' ? 'FFFFFFFF' : 'FF3A2A00' } }; }
+  // Aba no mesmo layout do Painel de Controle da analista (cabeçalho, grupos ENDEREÇO / PRODUTO / QUANTIDADE / VÁLIDO ATÉ / DIAS)
+  const w1 = wb.addWorksheet('Painel de Controle', { views: [{ state: 'frozen', ySplit: 6, showGridLines: false }] });
+  const AZUL = 'FF002060', AZUL_ESC = 'FF0B1F44', VERM = 'FFC00000', AZ_DIAS = 'FF000080', BORDA = { style: 'thin', color: { argb: 'FFBFBFBF' } };
+  const bordas = { top: BORDA, left: BORDA, bottom: BORDA, right: BORDA };
+  [6, 6, 13, 46, 11, 11, 11, 11, 12, 15].forEach((wd, i) => { w1.getColumn(i + 1).width = wd; });
+  w1.mergeCells('A1:C3'); Object.assign(w1.getCell('A1'), { value: 'alvoar', font: { name: 'Arial', size: 30, bold: true, color: { argb: 'FF1B1F5E' } }, alignment: { vertical: 'bottom', horizontal: 'left', indent: 1 } });
+  w1.mergeCells('A4:C4'); Object.assign(w1.getCell('A4'), { value: 'lácteos', font: { name: 'Arial', size: 14, color: { argb: 'FF1B1F5E' } }, alignment: { vertical: 'top', horizontal: 'left', indent: 2 } });
+  w1.mergeCells('D1:G4'); Object.assign(w1.getCell('D1'), { value: 'Painel de Controle', font: { name: 'Calibri', size: 30, bold: true }, alignment: { vertical: 'middle', horizontal: 'center' } });
+  w1.mergeCells('I1:J1'); Object.assign(w1.getCell('I1'), { value: { formula: 'TODAY()', result: new Date(dUTC(hoje())) }, numFmt: 'dd-mmm-yy', font: { name: 'Arial', size: 10, bold: true }, alignment: { horizontal: 'center' } });
+  [1, 2, 3, 4].forEach(i => { w1.getRow(i).height = 22; });
+  // linha 5: grupos
+  const grupo = (rng, txt, cor) => { w1.mergeCells(rng); const cl = w1.getCell(rng.split(':')[0]); Object.assign(cl, { value: txt, font: { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }, fill: fillXL(cor), alignment: { horizontal: 'center', vertical: 'middle' }, border: bordas }); };
+  grupo('A5:B5', 'ENDEREÇO', AZUL_ESC); grupo('C5:D5', 'PRODUTO', AZUL); grupo('E5:H5', 'QUANTIDADE', AZUL);
+  grupo('I5:I5', 'VALIDO ATÉ', VERM); grupo('J5:J5', 'DIAS', AZ_DIAS);
+  // linha 6: colunas
+  const CAB = ['PAG', 'Nº', 'PRODUTO', 'DESCRIÇÃO', 'PALETE', 'CAIXAS', 'UNID.', 'TOTAL', 'DATA', 'Dias p Venc'];
+  const r6 = w1.getRow(6); r6.height = 22;
+  CAB.forEach((t, i) => Object.assign(r6.getCell(i + 1), { value: t, font: { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } },
+    fill: fillXL(i === 8 ? VERM : i === 9 ? AZ_DIAS : i < 2 ? AZUL_ESC : AZUL), alignment: { horizontal: 'center', vertical: 'middle' }, border: bordas }));
+  const ord = rows.slice().sort((a, b) => (a.pagina || 0) - (b.pagina || 0) || (a.numero || 0) - (b.numero || 0) || String(a.conferente).localeCompare(String(b.conferente)));
+  ord.forEach((r, k) => {
+    const n = 7 + k, row = w1.getRow(n); row.height = 20;
+    const vals = [r.pagina, r.numero, codNum(r.material), r.descricao || '(item novo, sem cadastro)', r.qtd_paletes || null, r.qtd_caixas || null, r.qtd_unidades || null,
+      r.total != null ? r.total : '?', asDate(r.validade),
+      r.validade ? { formula: `IF(I${n}="","",I${n}-$I$1)`, result: r.crit.dias } : null];
+    vals.forEach((v, i) => { const cl = row.getCell(i + 1); cl.value = v; cl.border = bordas; cl.alignment = { horizontal: 'center', vertical: 'middle' }; cl.font = { name: 'Arial', size: 10 }; });
+    Object.assign(row.getCell(1), { fill: fillXL('FF000000'), font: { name: 'Arial', size: 10, color: { argb: 'FFFFFFFF' } } });
+    row.getCell(2).font = { name: 'Arial', size: 10, bold: true };
+    row.getCell(3).font = { name: 'Arial', size: 12, bold: true };
+    Object.assign(row.getCell(4), { fill: fillXL('FFF2F2F2'), alignment: { horizontal: 'left', vertical: 'middle' } });
+    [5, 6, 7].forEach(i => { row.getCell(i).font = { name: 'Arial', size: 12, bold: true }; });
+    Object.assign(row.getCell(8), { numFmt: '#,##0', font: { name: 'Arial', size: 10, color: { argb: 'FF808080' } }, alignment: { horizontal: 'right', vertical: 'middle' }, fill: fillXL('FFF2F2F2') });
+    row.getCell(9).numFmt = 'd/m/yy';
+    Object.assign(row.getCell(10), { numFmt: '0 "dias"', font: { name: 'Arial', size: 10, bold: true } });
   });
-  cabXL(w1); w1.getColumn('val').eachCell((cl, i) => { if (i === 1) cl.fill = fillXL('FFC00000'); });
+  const ult = 6 + Math.max(ord.length, 1);
+  w1.autoFilter = { from: { row: 6, column: 1 }, to: { row: ult, column: 10 } };
+  // cores dos dias como no Painel: escala vermelho→amarelo (menos dias = mais vermelho); vencido em vermelho escuro
+  w1.addConditionalFormatting({ ref: `J7:J${ult}`, rules: [
+    { type: 'cellIs', operator: 'lessThan', formulae: ['0'], priority: 1, style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FF8B1A1A' } }, font: { color: { argb: 'FFFFFFFF' }, bold: true } } },
+    { type: 'colorScale', priority: 2, cfvo: [{ type: 'min' }, { type: 'max' }], color: [{ argb: 'FFF8696B' }, { argb: 'FFFFEB84' }] }] });
+  w1.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '5:6' };
 
   const w2 = wb.addWorksheet('Contagem Física');
   w2.columns = [{ header: 'Nº Folha', key: 'folha', width: 9 }, { header: 'Equipe', key: 'eq', width: 14 }, { header: 'Centro', key: 'centro', width: 9 }, { header: 'Depósito', key: 'dep', width: 10 },
