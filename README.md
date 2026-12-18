@@ -10,15 +10,15 @@ Hoje dois conferentes contam os armazéns FRIO e SECO e anotam em folhas: págin
 
 | Quem | Onde | O que faz |
 |---|---|---|
-| Conferentes | Celular, pelo navegador (`#conferente-1`, `#conferente-2`…) | Anotam no mesmo formato da folha: Página, Nº, Código, Palete, Caixas, Unid. e Data (`24-1`). Na aba **Exportar**, enviam para a analista (inclusive correções e exclusões de linhas já enviadas) ou geram o arquivo da contagem. Funciona sem sinal. |
-| Analista de inventário | Computador (`#analista`) | **Painel**, **Divergências** (Conferente 1 × Conferente 2), **Consolidado**, **Inventários** (abrir/fechar cada data + armazém), **Importar**, **Produtos** e **Configurações** (regras, centro, depósitos, conferentes e histórico). Baixa o Excel e monta o e-mail. |
+| Conferentes | Celular, pelo navegador (`#conferente-1`, `#conferente-2`…) | Anotam o produto (código), a quantidade em unidades e a validade (`24-1`), e tocam em Adicionar. O Nº da linha é automático. Duas abas: **Anotar** e **Enviar**. Em Enviar, um botão manda tudo para a analista (inclusive correções e exclusões de linhas já enviadas); sem internet, geram o arquivo da contagem. Funciona sem sinal. |
+| Analista de inventário | Computador (`#analista`) | Três abas: **Contagens** (visões Linhas, Por produto e Conferente 1 × 2, com importar arquivo, e-mail e Excel), **Inventários** (abrir/fechar cada data + armazém) e **Cadastros** (Produtos, Conferentes, Regras e exportação, Histórico). Baixa o Excel e monta o e-mail. |
 
 ### Regras principais
 
 - **Validade rápida:** o conferente digita `24-1`, `2401` ou `24/1/27`. Sem ano, usa o ano da contagem; se a data ficar mais de 60 dias no passado, passa para o ano seguinte.
 - **Nada se perde sem sinal:** cada linha fica salva no celular até ser enviada e tem um identificador único. Reenviar igual não duplica; reenviar corrigida **atualiza** a linha no servidor (e fica no histórico).
 - **Item novo:** um código fora do cadastro vai como "item novo", com a descrição que o conferente digitar.
-- **Criticidade** (regra da planilha ContFifo, ajustável em Configurações): % da vida útil **já usada**.
+- **Criticidade** (regra da planilha ContFifo, ajustável em Cadastros > Regras e exportação): % da vida útil **já usada**.
 
   | Faixa | Regra padrão |
   |---|---|
@@ -146,8 +146,8 @@ Com `API_URL` vazio no `config.js`, o site roda em modo demonstração, com os d
 
 ## Pontos a confirmar
 
-- [ ] Filial, centro e códigos de depósito (FRIO e SECO) da planilha de totalização (Configurações).
-- [ ] Nomes reais dos conferentes (Configurações > Conferentes).
+- [ ] Filial, centro e códigos de depósito (FRIO e SECO) da planilha de totalização (Cadastros > Regras e exportação).
+- [ ] Nomes reais dos conferentes (Cadastros > Conferentes).
 - [ ] Valores suspeitos da aba SKU mantidos como estão: Leite Pasteurizado 400052/400072/400073 com 1 un/palete; Requeijão Camponesa 600582–600585 com palete que não fecha em caixas inteiras.
 
 ## Próximas versões
