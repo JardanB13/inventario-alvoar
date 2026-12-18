@@ -1,123 +1,158 @@
 # Inventário Alvoar
 
-Sistema para substituir as folhas de papel do inventário. Os conferentes anotam a contagem no celular e a analista de inventário recebe tudo já digitado, com a **data de validade** e a **criticidade** de cada item, pronto para exportar para Excel e mandar por e-mail.
+Sistema da Alvoar Lácteos que substitui as folhas de papel do inventário físico. Os conferentes anotam a contagem no celular e a analista de inventário recebe tudo já digitado, com a **data de validade**, a **criticidade** de cada item e a **comparação entre os conferentes**, pronto para exportar para Excel e mandar por e-mail.
 
 ## O problema
 
-Hoje, os dois conferentes contam os dois armazéns (FRIO e SECO) e anotam em folhas: código do material, quantidades e validade. A analista digita cada linha na planilha de totalização, que não tem campo de validade. Depois monta à mão a planilha de criticidade (dias para vencer e % de vida útil). Esse é o processo de quase todas as filiais.
+Hoje dois conferentes contam os armazéns FRIO e SECO e anotam em folhas: página, nº da linha, código do material, quantidades (palete, caixas, unidades) e validade. A analista digita cada linha na planilha de totalização, que não tem campo de validade, e depois monta à mão a planilha de criticidade (dias para vencer e % de vida útil usada). Esse é o processo de quase todas as filiais.
 
 ## Como o sistema funciona
 
 | Quem | Onde | O que faz |
 |---|---|---|
-| Conferente 1 e Conferente 2 | Celular, pelo navegador (`#conferente-1`, `#conferente-2`) | Anota no mesmo formato da folha: Página, Nº, Código, Palete, Caixas, Unid. e Data (24-1). Na aba **Exportar**, envia direto para a analista ou gera o arquivo da contagem (Excel) para compartilhar. |
-| Analista de inventário | Computador (`#analista`) | **Painel de Controle**: Pág, Nº, Produto, Descrição, Palete, Caixas, Unid., Total, Válido até e Dias p/ vencer com cores. Na aba **Importar**, carrega os arquivos dos conferentes (sem duplicar). Baixa o Excel e monta o e-mail. |
+| Conferentes | Celular, pelo navegador (`#conferente-1`, `#conferente-2`…) | Anotam no mesmo formato da folha: Página, Nº, Código, Palete, Caixas, Unid. e Data (`24-1`). Na aba **Exportar**, enviam para a analista (inclusive correções e exclusões de linhas já enviadas) ou geram o arquivo da contagem. Funciona sem sinal. |
+| Analista de inventário | Computador (`#analista`) | **Painel**, **Divergências** (Conferente 1 × Conferente 2), **Consolidado**, **Inventários** (abrir/fechar cada data + armazém), **Importar**, **Produtos** e **Configurações** (regras, centro, depósitos, conferentes e histórico). Baixa o Excel e monta o e-mail. |
 
 ### Regras principais
 
-- **Validade rápida:** o conferente digita `1512` e o sistema entende 15/12. Sem ano, usa o ano da contagem; se a data ficar mais de 60 dias no passado, passa para o ano seguinte. Também aceita `15/12/27`.
-- **Nada se perde sem sinal:** cada item fica salvo no celular até ser enviado. Se o envio falhar, basta tentar de novo. Cada linha tem um identificador único, então reenviar não duplica.
-- **Item novo:** um código que não está no cadastro é enviado como "item novo", com a descrição que o conferente digitar. É o mesmo conceito da planilha de totalização.
-- **Criticidade:** é o % de vida útil que resta, ou seja, dias até vencer ÷ vida útil do produto.
+- **Validade rápida:** o conferente digita `24-1`, `2401` ou `24/1/27`. Sem ano, usa o ano da contagem; se a data ficar mais de 60 dias no passado, passa para o ano seguinte.
+- **Nada se perde sem sinal:** cada linha fica salva no celular até ser enviada e tem um identificador único. Reenviar igual não duplica; reenviar corrigida **atualiza** a linha no servidor (e fica no histórico).
+- **Item novo:** um código fora do cadastro vai como "item novo", com a descrição que o conferente digitar.
+- **Criticidade** (regra da planilha ContFifo, ajustável em Configurações): % da vida útil **já usada**.
 
-  | Faixa | Regra (ajustável em Configurações) |
+  | Faixa | Regra padrão |
   |---|---|
-  | Vencido | Validade já passou |
-  | Crítico | Menos de 20% da vida útil |
-  | Atenção | De 20% a 35% |
-  | OK | 35% ou mais |
+  | Vencido | A validade já passou |
+  | Crítico | Mais de 35% da vida útil usada |
+  | Atenção | Mais de 20% usada |
+  | OK | Até 20% usada |
 
-  Um produto sem vida útil cadastrada usa os dias: até 15 dias é crítico e até 45 dias é atenção.
-- **Total em unidades:** palete × un/palete + caixas × un/caixa + unidades. Sem o fator no cadastro de produtos, o total aparece como `?`.
+  Produto sem vida útil cadastrada usa os dias: até 15 é crítico, até 45 é atenção.
+- **Total em unidades:** palete × un/palete + caixas × un/caixa + unidades. Sem o fator no cadastro, o total aparece como `?`.
+- **Divergências:** para cada data, armazém, produto e validade, compara o total de cada conferente. Mostra o que ficou diferente, o que só um contou e o que bateu, com Pág/Nº para a recontagem.
+- **Sessão de inventário:** cada data + armazém é uma sessão, aberta sozinha na primeira linha recebida. Quando a analista **fecha**, o servidor recusa linhas novas ou corrigidas e o celular mostra o motivo. Dá para reabrir.
+- **Nada some do banco:** a exclusão é lógica (a linha fica guardada com quem excluiu e quando) e pode ser restaurada pelo histórico.
 
 ### Excel exportado pela analista
 
-1. **Criticidade:** o mesmo formato da planilha de criticidade usada hoje. Tem dias para vencer (com cor por armazém), validade, armazém, material, descrição, quantidade e % de vida útil colorido.
-2. **Contagem Física:** as colunas da aba de mesmo nome da planilha de totalização (Nº Folha, Equipe, Centro, Depósito, Material, Qtde., Obs., Digitador), mais a validade. É só copiar e colar.
+1. **Painel de Controle:** Pág, Nº, Produto, Descrição, Palete, Caixas, Unid., Total, Data e Dias p/ vencer com as cores da criticidade.
+2. **Contagem Física:** as colunas da aba de mesmo nome da planilha de totalização (Nº Folha, Equipe, Centro, Depósito, Material, Qtde.…), mais a validade. É só copiar e colar.
 3. **Consolidado:** a soma por material e armazém, com a menor validade.
 
-O botão **Enviar por e-mail** monta o assunto e o texto com o resumo e os itens críticos, e abre o programa de e-mail. A planilha baixada é anexada à mão.
+## Arquitetura
+
+O mesmo padrão do `controle-paletes` e do `disponibilidade-frota`:
+
+- **Banco:** PostgreSQL no Neon, o mesmo banco dos outros sistemas. Todas as tabelas deste usam o prefixo `inv_`.
+- **API:** FastAPI + SQLAlchemy no Render (Docker, plano grátis). A API também serve o site, então o sistema funciona inteiro pelo endereço do Render.
+- **Site:** HTML, CSS e JavaScript sem build, publicado no GitHub Pages. É um PWA: abre sem sinal e guarda a contagem no celular.
+
+Modelo de dados completo em [docs/modelo-de-dados.md](docs/modelo-de-dados.md).
+
+```
+inv_armazens ─┐                       inv_conferentes
+              │                              │ (nome)
+inv_inventarios (data + armazém, aberto/fechado)
+              │ 1:N                          │
+              └──────── inv_contagens ───────┘
+                            │ material
+                       inv_produtos (SKU: vida útil, un/caixa, un/palete)
+
+inv_config (regras, exportação) · inv_auditoria (histórico) · inv_schema_versao
+```
+
+### Rotas da API
+
+| Rota | Quem usa | Login |
+|---|---|---|
+| `GET /api/cadastros` | App (conferentes ativos, armazéns, regras de cor) | Não |
+| `GET /api/produtos` | Conferentes (descrição do material) | Não |
+| `POST /api/contagens` | Conferentes (envio e correção) | Não |
+| `POST /api/contagens/excluir` | Conferente (apaga linhas que ele mesmo enviou) | Não |
+| `POST /api/login` | Analista | Senha `SENHA_ANALISTA` (limite de tentativas) |
+| `GET /api/contagens`, `DELETE /api/contagens/{id}`, `POST /api/contagens/{id}/restaurar` | Analista | Token (12 h) |
+| `GET /api/inventarios`, `POST /api/inventarios/{data}/{armazem}/fechar` e `/reabrir` | Analista | Token |
+| `POST /api/produtos` | Analista | Token |
+| `GET/POST/PATCH /api/conferentes`, `GET/PATCH /api/armazens` | Analista | Token |
+| `PUT /api/config/regras`, `GET/PUT /api/config/exportacao`, `GET /api/auditoria` | Analista | Token |
+| `GET /saude` | Render (checagem) e conferência da versão do banco | Não |
 
 ## Estrutura do repositório
 
 ```
-index.html, app.js, app.css   o site (conferente e analista), publicado no GitHub Pages
-config.js                     API_URL: endereço da API no Render
-api/main.py                   API em FastAPI que grava no banco Neon (tabelas inv_)
-Dockerfile, render.yaml       publicação da API no Render (plano grátis)
-requirements.txt              dependências da API
-.env.example                  variáveis de ambiente da API
-dados/produtos-exemplo.csv    modelo para importar o cadastro de produtos
+index.html, config.js, sw.js, manifest.webmanifest   o site (publicado no GitHub Pages)
+css/app.css                   visual (tema escuro, cor do armazém em uso)
+js/nucleo.js                  utilidades, armazenamento local e datas
+js/regras.js                  criticidade, total em unidades e divergências
+js/dados.js                   API ou modo demonstração; cadastros
+js/conferente.js              app do conferente
+js/analista.js                painel da analista
+js/excel.js                   leitura de planilhas, Excel e e-mail
+js/app.js                     rotas (#conferente-N, #analista) e início
+api/                          API FastAPI
+  main.py                     monta a aplicação
+  config.py                   variáveis de ambiente
+  banco.py                    conexão e tabelas
+  migracoes.py                estrutura do banco em versões (só acrescenta)
+  cadastro_sku.py             cadastro base de produtos (dados/sku-produtos.csv)
+  seguranca.py                login da analista
+  esquemas.py                 validação do que chega
+  rotas/                      endpoints por assunto
+db/migracoes/                 o mesmo esquema em SQL puro, para rodar no Neon à mão
+dados/sku-produtos.csv        cadastro SKU (481 produtos)
+tests/                        testes da API (pytest) e das regras do app (node --test)
+docs/                         modelo de dados e publicação
+Dockerfile, render.yaml       publicação da API no Render
 ```
-
-## Arquitetura
-
-O padrão é o mesmo do `controle-paletes` e do `disponibilidade-frota`:
-
-- **Banco:** PostgreSQL no Neon, o mesmo banco dos outros sistemas. As tabelas deste usam o prefixo `inv_` (`inv_produtos` e `inv_contagens`) e são criadas sozinhas na primeira vez que a API sobe.
-- **API:** FastAPI no Render, com Docker e plano grátis. A API também serve o site, então o sistema funciona inteiro pelo endereço do Render.
-- **Site:** GitHub Pages. Ele chama a API, que só aceita chamadas das origens em `ORIGENS_PERMITIDAS`.
-
-| Rota | Quem usa | Login |
-|---|---|---|
-| `GET /api/produtos` | Conferentes (descrição do material) | Não |
-| `POST /api/contagens` | Conferentes (envio da contagem) | Não |
-| `POST /api/login` | Analista | Senha `SENHA_ANALISTA` |
-| `GET /api/contagens`, `DELETE /api/contagens/{id}`, `POST /api/produtos` | Analista | Token do login (12 horas) |
-| `GET /saude` | Render (checagem) | Não |
 
 ## Como colocar no ar
 
-### 1. API no Render
+### Banco e API (Render + Neon)
 
-1. No Render, escolha **New > Blueprint** e selecione este repositório. O `render.yaml` já traz tudo.
-2. Preencha as variáveis:
-   - `DATABASE_URL`: a connection string do Neon, a mesma da frota e dos paletes.
-   - `SENHA_ANALISTA`: a senha da analista.
-3. Depois do deploy, abra `https://<servico>.onrender.com/saude`. Ele deve responder `{"ok":true,"banco":"postgresql"}`.
+1. No Render, **New > Blueprint** com este repositório. O `render.yaml` já traz tudo.
+2. Variáveis: `DATABASE_URL` (connection string do Neon), `SENHA_ANALISTA`. O `SEGREDO_SESSAO` é gerado pelo Render.
+3. Ao iniciar, a API aplica as versões de estrutura que faltam (`inv_schema_versao`). Elas **só acrescentam** tabelas, colunas e valores iniciais: nenhuma linha existente é alterada ou apagada.
+   Para aplicar à mão, defina `MIGRACOES_AUTOMATICAS=0` no Render e rode `db/migracoes/002_estrutura.sql` no SQL Editor do Neon.
+4. Confira em `https://<servico>.onrender.com/saude`: deve responder `"estrutura": 2`.
 
-### 2. Site no GitHub Pages
+### Site (GitHub Pages)
 
-1. Em `config.js`, coloque o endereço do Render em `API_URL`.
-2. Em **Settings > Pages**, escolha a branch `main`, pasta `/ (root)`.
-3. Endereços:
-   - Conferente 1: `…/#conferente-1`
-   - Conferente 2: `…/#conferente-2`
-   - Analista: `…/#analista`
-4. No celular, abra o link e use **Adicionar à tela inicial**.
+1. Em `config.js`, `API_URL` aponta para o Render.
+2. Em **Settings > Pages**, branch `main`, pasta `/ (root)`.
+3. Links: `…/#conferente-1`, `…/#conferente-2`, `…/#analista`. No celular, **Adicionar à tela inicial**.
 
-No plano grátis, o Render "dorme" depois de 15 minutos sem uso. O primeiro acesso do dia pode levar até 1 minuto. Enquanto isso, o celular do conferente guarda os itens e envia quando a API responder.
+No plano grátis o Render "dorme" depois de 15 minutos sem uso; o primeiro acesso pode levar até 1 minuto. O celular guarda as linhas e envia quando a API responder.
+
+Endereço sem o usuário do GitHub: veja [docs/publicacao.md](docs/publicacao.md).
 
 ### Teste local
 
 ```
-pip install -r requirements.txt
-uvicorn api.main:app --reload
+pip install -r requirements.txt -r requirements-dev.txt
+uvicorn api.main:app --reload          # sem DATABASE_URL usa SQLite em dados/inventario.db
+pytest                                 # testes da API (banco temporário, nunca o Neon)
+node --test tests/front/regras.test.mjs   # regras do app
 ```
 
-Sem `DATABASE_URL`, a API usa SQLite em `dados/inventario.db`. Com `API_URL` vazio no `config.js`, o site roda em modo demonstração, com os dados só no navegador.
-
-### Cadastro de produtos
-
-Na tela da analista, aba **Produtos**, importe um CSV ou Excel com as colunas `codigo`, `descricao`, `armazem` (FRIO ou SECO), `vida_util_dias` e `un_por_caixa`. O arquivo `dados/produtos-exemplo.csv` serve de modelo. As vidas úteis desse arquivo foram estimadas a partir da planilha de criticidade e precisam ser confirmadas.
+Com `API_URL` vazio no `config.js`, o site roda em modo demonstração, com os dados só no navegador.
 
 ## Segurança
 
-- Os conferentes não fazem login: só leem o cadastro de produtos e enviam contagens. Não conseguem ler nem apagar contagens.
-- A analista entra com a senha `SENHA_ANALISTA` e recebe um token que vale 12 horas.
+- Conferentes não fazem login: leem o cadastro e enviam contagens. Só conseguem corrigir ou excluir linhas enviadas com o próprio nome e não leem as contagens dos outros.
+- A analista entra com `SENHA_ANALISTA` (comparação em tempo constante, limite de tentativas por IP) e recebe um token de 12 horas.
+- Sem `SEGREDO_SESSAO` o servidor gera uma chave aleatória (antes havia um valor padrão conhecido).
 - A connection string do Neon e a senha ficam só nas variáveis do Render, nunca no código.
-- Quem tiver o link do conferente consegue enviar contagens. Para uso real, a próxima etapa é um PIN por conferente.
+- Quem tiver o link do conferente consegue enviar contagens. Próxima etapa: PIN por conferente.
 
 ## Pontos a confirmar
 
-- [ ] As duas colunas de quantidade da folha de papel são **caixas** e **unidades avulsas**? O app foi feito assim.
-- [ ] Vida útil real de cada produto (o cálculo de % depende dela).
-- [ ] Centro e depósitos (FRIO e SECO) usados na planilha de totalização, em Configurações.
-- [ ] Os dois conferentes sempre dividem os armazéns, ou os dois podem contar o mesmo armazém?
+- [ ] Filial, centro e códigos de depósito (FRIO e SECO) da planilha de totalização (Configurações).
+- [ ] Nomes reais dos conferentes (Configurações > Conferentes).
+- [ ] Valores suspeitos da aba SKU mantidos como estão: Leite Pasteurizado 400052/400072/400073 com 1 un/palete; Requeijão Camponesa 600582–600585 com palete que não fecha em caixas inteiras.
 
 ## Próximas versões
 
-- Leitura do código de barras pela câmera do celular
-- Recontagem: comparar a contagem dos dois conferentes no mesmo material
+- PIN por conferente
+- Leitura do código de barras pela câmera
 - Envio do e-mail com anexo direto pelo sistema
 - Comparar com o estoque do sistema (MB52) e calcular a diferença

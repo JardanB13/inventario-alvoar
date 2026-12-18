@@ -1,3 +1,6 @@
 __pycache__/
 dados/*.db
 .env
+.venv/
+node_modules/
+.pytest_cache/

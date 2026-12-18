@@ -14,3 +14,5 @@ services:
         generateValue: true  # o Render gera uma chave aleatória
       - key: ORIGENS_PERMITIDAS
         value: "https://jardanb13.github.io"
+      - key: MIGRACOES_AUTOMATICAS
+        value: "1"           # 0 = não alterar o banco ao iniciar; rode db/migracoes/*.sql no Neon
