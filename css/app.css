@@ -112,12 +112,9 @@ dialog form{padding:20px}dialog::backdrop{background:rgba(0,0,0,.6)}
 .passo button{flex:0 0 44px;padding:0;font-size:22px;border:0;border-radius:0;min-height:44px;color:var(--navy)}
 
 .folha .row{flex-wrap:nowrap}
-.folha .nro{flex:0 0 84px}.folha .cod{flex:1 1 auto}
-.folha .nro input{text-align:center;font-weight:700;font-size:20px;color:var(--muted)}
-.qtd{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.15fr);gap:8px;margin-top:12px}
-.qtd input{font-size:22px;font-weight:650;text-align:center;padding:10px 4px}
-.tot-box{display:flex;align-items:center;justify-content:center;min-height:46px;border-radius:var(--r);background:var(--arm-soft);color:var(--arm-ink);font-size:22px;font-weight:800;letter-spacing:-.01em}
-.val{margin-top:12px}
+.folha .qv{margin-top:12px;flex-wrap:nowrap}.folha .qv>div{flex:1 1 0;min-width:0}
+.folha .cod input,.qv input{font-size:22px;font-weight:650}
+.qv input{text-align:center}
 .obs{margin-top:10px}.obs summary{cursor:pointer;color:var(--muted);font-size:14px;font-weight:600;padding:6px 0;list-style:none}
 .obs summary::before{content:"+ "}.obs[open] summary::before{content:"− "}
 .folha .acts{display:flex;gap:8px;margin-top:14px}.folha .acts .pri{flex:3 1 auto;min-height:52px;font-size:16px}.folha .acts button:not(.pri){flex:1 1 auto}
@@ -133,7 +130,7 @@ dialog form{padding:20px}dialog::backdrop{background:rgba(0,0,0,.6)}
 .tfolha tr.sel td{background:var(--arm-soft)}
 .enviado{color:var(--ok);font-weight:700}
 .acoes button{margin-top:8px}.acoes p{margin:4px 0 8px}
-@media(max-width:400px){.qtd{gap:6px}.qtd input{font-size:19px}.tot-box{font-size:18px}.tfolha{font-size:13px}}
+@media(max-width:400px){.qv input{font-size:19px}.tfolha{font-size:13px}}
 
 /* =================== ANALISTA =================== */
 #a-sub{margin:2px 0 0}

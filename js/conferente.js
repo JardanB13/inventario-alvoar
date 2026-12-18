@@ -17,6 +17,8 @@ function telaConferente(n) {
   const salvaPref = () => LS.set(kPref, pref);
   const salvaFila = () => { LS.set(kFila, fila); LS.set(kExcl, exclusoes); };
   const daPagina = () => fila.filter(r => r.inventario_data === pref.data && Number(r.pagina) === Number(pref.pagina)).sort((a, b) => a.numero - b.numero);
+  // linhas antigas podem ter palete/caixas: mostra o total em unidades quando o cadastro permite
+  const quantTxt = r => { const t = qtdTotal(r, PRODUTOS.get(r.material)); return t != null ? fmtN(t) : [r.qtd_paletes && r.qtd_paletes + ' pal', r.qtd_caixas && r.qtd_caixas + ' cx', r.qtd_unidades && r.qtd_unidades + ' un'].filter(Boolean).join(' · '); };
   const proximoNumero = () => daPagina().reduce((mx, r) => Math.max(mx, Number(r.numero) || 0), 0) + 1;
 
   app.innerHTML = `
@@ -56,31 +58,25 @@ function telaConferente(n) {
   function abaContagem() {
     $('#c-corpo').innerHTML = `
     <form class="card folha" id="c-form" autocomplete="off">
-      <div class="row">
-        <div class="nro"><label for="f-num">Nº</label><input id="f-num" inputmode="numeric"></div>
-        <div class="big cod"><label for="f-mat">Código</label><input id="f-mat" inputmode="numeric" placeholder="402670" required></div>
-      </div>
+      <div class="cod"><label for="f-mat">Produto <span style="font-weight:400">(código)</span></label><input id="f-mat" inputmode="numeric" placeholder="402670" required></div>
       <div class="hint" id="f-desc"></div>
       <div id="f-novo" hidden><label for="f-novodesc">Item novo: descrição</label><input id="f-novodesc" placeholder="Descreva o produto"></div>
-      <div class="qtd">
-        <div><label for="f-pal">Palete</label><input id="f-pal" inputmode="decimal" placeholder="0"></div>
-        <div><label for="f-cx">Caixas</label><input id="f-cx" inputmode="decimal" placeholder="0"></div>
-        <div><label for="f-un">Unid.</label><input id="f-un" inputmode="decimal" placeholder="0"></div>
-        <div><label>Total</label><output id="f-tot" class="tot-box">0</output></div>
+      <div class="row qv">
+        <div class="q"><label for="f-qtd">Quantidade <span style="font-weight:400">(unidades)</span></label><input id="f-qtd" inputmode="decimal" placeholder="0"></div>
+        <div class="val"><label for="f-val">Validade <span style="font-weight:400">(ex.: 24-1)</span></label><input id="f-val" inputmode="numeric" placeholder="24-1"></div>
       </div>
-      <div class="big val"><label for="f-val">Válido até <span style="font-weight:400">(como na folha: 24-1)</span></label><input id="f-val" inputmode="numeric" placeholder="24-1"></div>
       <div class="hint" id="f-valhint"></div>
       <details class="obs"><summary>Observação</summary><input id="f-obs" placeholder="Ex.: avaria, lote, posição"></details>
-      <div class="acts"><button class="pri" id="f-add">Adicionar linha</button><button type="button" id="f-cancel" hidden>Cancelar</button><button type="button" id="f-del" hidden>Excluir</button></div>
+      <div class="acts"><button class="pri" id="f-add">Adicionar</button><button type="button" id="f-cancel" hidden>Cancelar</button><button type="button" id="f-del" hidden>Excluir</button></div>
     </form>
     <div class="card">
       <div class="pg-head"><h2>Página ${esc(pref.pagina)}</h2><span class="muted small" id="c-cont"></span></div>
-      <div class="scroll"><table class="tfolha"><thead><tr><th class="num">Nº</th><th>Código</th><th class="num">Palete</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total</th><th>Data</th></tr></thead><tbody id="c-lista"></tbody></table></div>
+      <div class="scroll"><table class="tfolha"><thead><tr><th class="num">Nº</th><th>Produto</th><th class="num">Quant.</th><th>Validade</th></tr></thead><tbody id="c-lista"></tbody></table></div>
       <p class="muted small" style="margin:8px 0 0">Toque numa linha para corrigir.</p>
     </div>`;
     const f = id => document.getElementById(id);
-    const fNum = f('f-num'), fMat = f('f-mat'), fPal = f('f-pal'), fCx = f('f-cx'), fUn = f('f-un'), fVal = f('f-val'), fObs = f('f-obs'), fNovo = f('f-novodesc');
-    function limpa() { editando = null; [fMat, fPal, fCx, fUn, fVal, fObs, fNovo].forEach(i => i.value = ''); fNum.value = proximoNumero(); f('f-add').textContent = 'Adicionar linha'; f('f-cancel').hidden = f('f-del').hidden = true; atualizaMat(); atualizaTot(); }
+    const fMat = f('f-mat'), fQtd = f('f-qtd'), fVal = f('f-val'), fObs = f('f-obs'), fNovo = f('f-novodesc');
+    function limpa() { editando = null; [fMat, fQtd, fVal, fObs, fNovo].forEach(i => i.value = ''); f('f-add').textContent = 'Adicionar'; f('f-cancel').hidden = f('f-del').hidden = true; atualizaMat(); }
     function atualizaMat() {
       const p = PRODUTOS.get(fMat.value.trim());
       f('f-desc').innerHTML = !fMat.value.trim() ? '' : p ? `<b>${esc(p.descricao)}</b>${p.un_por_caixa ? ` <span class="muted">· ${p.un_por_caixa} un/cx</span>` : ''}` : '<span class="muted">Código não está no cadastro: vai como item novo.</span>';
@@ -94,12 +90,7 @@ function telaConferente(n) {
       const c = criticidade(iso, PRODUTOS.get(fMat.value.trim()), pref.data);
       f('f-valhint').innerHTML = `${fmtBR(iso)} · ${c.dias} dias ${badge(c.nivel)}`;
     }
-    function atualizaTot() {
-      const p = PRODUTOS.get(fMat.value.trim()), t = qtdTotal({ qtd_paletes: num(fPal.value), qtd_caixas: num(fCx.value), qtd_unidades: num(fUn.value) }, p);
-      const o = f('f-tot'); o.textContent = t == null ? '?' : fmtN(t); o.title = t == null ? 'Cadastre unidades por caixa/palete deste produto' : 'unidades';
-    }
-    fMat.oninput = () => { atualizaMat(); atualizaTot(); }; fVal.oninput = atualizaVal;
-    [fPal, fCx, fUn].forEach(i => i.oninput = atualizaTot);
+    fMat.oninput = atualizaMat; fVal.oninput = atualizaVal;
     fVal.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); f('f-add').click(); } });
     f('f-cancel').onclick = limpa;
     f('f-del').onclick = () => {
@@ -112,23 +103,21 @@ function telaConferente(n) {
     f('c-form').onsubmit = e => {
       e.preventDefault();
       const mat = fMat.value.trim().replace(/\s+/g, '');
-      const pal = num(fPal.value), cx = num(fCx.value), un = num(fUn.value), nro = Number(fNum.value) || proximoNumero();
+      const qtd = num(fQtd.value), nro = editando ? Number(editando.numero) : proximoNumero();
       const val = fVal.value.trim() ? parseData(fVal.value, pref.data) : null;
       if (!mat) return fMat.focus();
-      if (pal == null && cx == null && un == null) { toast('Informe palete, caixas ou unidades'); return fCx.focus(); }
+      if (qtd == null) { toast('Informe a quantidade'); return fQtd.focus(); }
       if (fVal.value.trim() && !val) { toast('Data inválida. Use dia-mês, ex.: 24-1'); return fVal.focus(); }
-      const repetido = daPagina().find(r => Number(r.numero) === nro && r.id !== editando?.id);
-      if (repetido) { toast(`O Nº ${nro} já existe nesta página`); return fNum.focus(); }
       const p = PRODUTOS.get(mat);
       const item = {
         id: editando?.id || uid(), inventario_data: pref.data, conferente: nome, armazem: pref.armazem,
         pagina: Number(pref.pagina), numero: nro, material: mat, descricao: p?.descricao || fNovo.value.trim() || null, item_novo: !p,
-        qtd_paletes: pal, qtd_caixas: cx, qtd_unidades: un, validade: val, obs: fObs.value.trim() || null,
+        qtd_paletes: null, qtd_caixas: null, qtd_unidades: qtd, validade: val, obs: fObs.value.trim() || null,
         anotado_em: editando?.anotado_em || new Date().toISOString(), status: 'pendente',
         enviado_alguma_vez: !!(editando?.enviado_alguma_vez || editando?.status === 'enviado')
       };
       if (editando) fila = fila.map(r => r.id === editando.id ? item : r); else fila.push(item);
-      salvaFila(); toast(editando ? 'Linha corrigida' : `Linha ${nro} anotada`); limpa(); lista(); fMat.focus();
+      salvaFila(); toast(editando ? 'Linha corrigida' : 'Adicionado'); limpa(); lista(); fMat.focus();
     };
 
     function lista() {
@@ -138,14 +127,14 @@ function telaConferente(n) {
         const c = criticidade(r.validade, PRODUTOS.get(r.material), r.inventario_data);
         const sel = editando?.id === r.id ? ' sel' : '';
         return `<tr data-id="${esc(r.id)}" class="l1${sel}"><td class="num nro">${esc(r.numero)}</td><td class="cod"><b>${esc(r.material)}</b>${r.status === 'enviado' ? ' <span class="enviado" title="Enviado">✓</span>' : r.status === 'recusado' ? ` <span class="recusado" title="${esc(r.motivo || 'Recusada')}">!</span>` : ''}</td>
-          <td class="num">${r.qtd_paletes ?? ''}</td><td class="num">${r.qtd_caixas ?? ''}</td><td class="num">${r.qtd_unidades ?? ''}</td><td class="num tot">${(t => t == null ? '?' : fmtN(t))(qtdTotal(r, PRODUTOS.get(r.material)))}</td><td class="dt n-txt-${c.nivel || ''}">${r.validade ? fmtCurta(r.validade) : ''}</td></tr>
-          <tr data-id="${esc(r.id)}" class="l2${sel}"><td></td><td colspan="6" class="small muted">${esc(r.descricao || 'Item novo')}</td></tr>`;
-      }).join('') : '<tr><td colspan="7" class="muted">Nenhuma linha nesta página ainda.</td></tr>';
+          <td class="num q">${quantTxt(r)}</td><td class="dt n-txt-${c.nivel || ''}">${r.validade ? fmtCurta(r.validade) : ''}</td></tr>
+          <tr data-id="${esc(r.id)}" class="l2${sel}"><td></td><td colspan="3" class="small muted">${esc(r.descricao || 'Item novo')}</td></tr>`;
+      }).join('') : '<tr><td colspan="4" class="muted">Nada anotado nesta página ainda.</td></tr>';
       f('c-lista').querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => {
         const r = fila.find(x => x.id === tr.dataset.id); editando = r;
-        fNum.value = r.numero; fMat.value = r.material; fPal.value = r.qtd_paletes ?? ''; fCx.value = r.qtd_caixas ?? ''; fUn.value = r.qtd_unidades ?? '';
+        fMat.value = r.material; fQtd.value = (t => t == null ? '' : t)(qtdTotal(r, PRODUTOS.get(r.material)));
         fVal.value = r.validade ? fmtCurta(r.validade) : ''; fObs.value = r.obs || ''; fNovo.value = r.item_novo ? r.descricao || '' : '';
-        f('f-add').textContent = `Salvar linha ${r.numero}`; f('f-cancel').hidden = f('f-del').hidden = false; atualizaMat(); atualizaTot(); lista();
+        f('f-add').textContent = 'Salvar correção'; f('f-cancel').hidden = f('f-del').hidden = false; atualizaMat(); lista();
         scrollTo({ top: 0, behavior: 'smooth' });
       });
     }

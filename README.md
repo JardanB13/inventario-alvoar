@@ -10,7 +10,7 @@ Hoje dois conferentes contam os armazéns FRIO e SECO e anotam em folhas: págin
 
 | Quem | Onde | O que faz |
 |---|---|---|
-| Conferentes | Celular, pelo navegador (`#conferente-1`, `#conferente-2`…) | Anotam no mesmo formato da folha: Página, Nº, Código, Palete, Caixas, Unid. e Data (`24-1`). Duas abas: **Anotar** e **Enviar**. Em Enviar, um botão manda tudo para a analista (inclusive correções e exclusões de linhas já enviadas); sem internet, geram o arquivo da contagem. Funciona sem sinal. |
+| Conferentes | Celular, pelo navegador (`#conferente-1`, `#conferente-2`…) | Anotam o produto (código), a quantidade em unidades e a validade (`24-1`), e tocam em Adicionar. O Nº da linha é automático. Duas abas: **Anotar** e **Enviar**. Em Enviar, um botão manda tudo para a analista (inclusive correções e exclusões de linhas já enviadas); sem internet, geram o arquivo da contagem. Funciona sem sinal. |
 | Analista de inventário | Computador (`#analista`) | Três abas: **Contagens** (visões Linhas, Por produto e Conferente 1 × 2, com importar arquivo, e-mail e Excel), **Inventários** (abrir/fechar cada data + armazém) e **Cadastros** (Produtos, Conferentes, Regras e exportação, Histórico). Baixa o Excel e monta o e-mail. |
 
 ### Regras principais
