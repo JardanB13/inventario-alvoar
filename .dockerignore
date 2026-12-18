@@ -1,3 +1,7 @@
 .git
 dados/*.db
 __pycache__
+tests
+docs
+.github
+.pytest_cache

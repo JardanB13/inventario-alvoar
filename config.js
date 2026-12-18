@@ -4,10 +4,9 @@
 window.INV_CONFIG = {
   API_URL: 'https://inventario-alvoar.onrender.com',
 
-  // Nomes que aparecem na tela inicial. Pode trocar por nomes reais depois.
+  // Conferentes e armazéns vêm do servidor (a analista cadastra em Configurações).
+  // Estas listas só valem no modo demonstração ou no primeiro acesso sem sinal.
   CONFERENTES: ['Conferente 1', 'Conferente 2'],
-
-  // Armazéns contados
   ARMAZENS: ['FRIO', 'SECO'],
 
   // Nome que aparece no topo
