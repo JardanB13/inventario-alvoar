@@ -3,51 +3,85 @@
 
 /* =================== ANALISTA =================== */
 async function telaAnalista() {
-  $('#who').textContent = 'Analista'; document.body.dataset.arm = '';
+  document.body.dataset.arm = '';
   const s = await DB.sessao();
   if (!s) return telaLogin();
-  const f = Object.assign({ data: '', armazem: '', conferente: '', nivel: '', busca: '', aba: 'painel', ordem: 'endereco' }, LS.get('inv.filtros', {}));
+  // aba: contagens | inv | cad · vis (dentro de Contagens): linhas | produto | div · cad: prod | conf | regras | hist
+  const f = Object.assign({ data: '', armazem: '', conferente: '', nivel: '', busca: '', aba: 'contagens', vis: 'linhas', cad: 'prod', ordem: 'endereco' }, LS.get('inv.filtros', {}));
+  // abas da versão anterior (painel, cons, div, importar, prod, cfg) caem no lugar novo
+  const ANTIGA = { painel: ['contagens', 'linhas'], cons: ['contagens', 'produto'], div: ['contagens', 'div'], importar: ['contagens', 'linhas'] };
+  if (ANTIGA[f.aba]) [f.aba, f.vis] = ANTIGA[f.aba];
+  if (f.aba === 'prod') { f.aba = 'cad'; f.cad = 'prod'; }
+  if (f.aba === 'cfg') { f.aba = 'cad'; f.cad = 'regras'; }
+  if (!['contagens', 'inv', 'cad'].includes(f.aba)) f.aba = 'contagens';
+  if (!['linhas', 'produto', 'div'].includes(f.vis)) f.vis = 'linhas';
+  if (!['prod', 'conf', 'regras', 'hist'].includes(f.cad)) f.cad = 'prod';
+  const guardaFiltros = () => LS.set('inv.filtros', f);
   let dados = [];
 
   app.innerHTML = `
-  <div class="painel-top">
-    <div class="marca"><span class="logo">Alvoar</span><span class="sub">lácteos</span></div>
-    <div><h1>Painel de Controle</h1><div class="dia" id="a-hoje"></div></div>
-    <div class="acoes-top">
-      <button id="a-atual">Atualizar</button>
-      <button id="a-mail">Enviar por e-mail</button>
-      <button id="a-xlsx" class="pri">Baixar Excel</button>
-      ${usaApi ? '<button id="a-sair">Sair</button>' : ''}
-    </div>
+  <div class="pag-top">
+    <div><h1>Painel da analista</h1><p class="muted small" id="a-sub"></p></div>
+    <div class="acoes-top"><button id="a-atual">Atualizar</button>${usaApi ? '<button id="a-sair">Sair</button>' : ''}</div>
   </div>
-  <p class="muted small" id="a-sub"></p>
-  <div class="kpis" id="a-kpis"></div>
-  <div class="card row filtros">
-    <div><label for="a-data">Data do inventário</label><select id="a-data"></select></div>
-    <div><label for="a-arm">Armazém</label><select id="a-arm"><option value="">Todos</option>${listaArmazens().map(a => `<option>${esc(a)}</option>`).join('')}</select></div>
-    <div><label for="a-conf">Conferente</label><select id="a-conf"><option value="">Todos</option>${listaConferentes().map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
-    <div><label for="a-niv">Criticidade</label><select id="a-niv"><option value="">Todas</option>${Object.entries(NIVEL_TXT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
-    <div><label for="a-ord">Ordenar por</label><select id="a-ord"><option value="endereco">Endereço (Pág / Nº)</option><option value="dias">Dias para vencer</option><option value="produto">Produto</option></select></div>
-    <div style="flex:2 1 200px"><label for="a-busca">Buscar produto ou descrição</label><input id="a-busca" type="search"></div>
-  </div>
-  <div class="tabs" role="tablist">
-    <button role="tab" data-aba="painel">Painel</button>
-    <button role="tab" data-aba="importar">Importar</button>
-    <button role="tab" data-aba="div">Divergências</button>
-    <button role="tab" data-aba="cons">Consolidado</button>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-aba="contagens">Contagens</button>
     <button role="tab" data-aba="inv">Inventários</button>
-    <button role="tab" data-aba="prod">Produtos</button>
-    <button role="tab" data-aba="cfg">Configurações</button>
-  </div>
-  <div id="a-corpo"></div>`;
-  { const d = new Date(); $('#a-hoje').textContent = `${d.getDate()}-${['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][d.getMonth()]}-${String(d.getFullYear()).slice(2)}`; }
+    <button role="tab" data-aba="cad">Cadastros</button>
+  </nav>
+  <section id="a-cont">
+    <div class="barra">
+      <div class="seg vis" id="a-vis">
+        <button type="button" data-v="linhas">Linhas</button>
+        <button type="button" data-v="produto">Por produto</button>
+        <button type="button" data-v="div">Conferente 1 × 2</button>
+      </div>
+      <div class="acoes-top">
+        <button id="a-imp">Importar arquivo</button>
+        <button id="a-mail">E-mail</button>
+        <button id="a-xlsx" class="pri">Baixar Excel</button>
+      </div>
+    </div>
+    <div id="a-imp-box" hidden></div>
+    <div class="card filtros">
+      <div class="row">
+        <div><label for="a-data">Data</label><select id="a-data"></select></div>
+        <div><label for="a-arm">Armazém</label><select id="a-arm"><option value="">Todos</option>${listaArmazens().map(a => `<option>${esc(a)}</option>`).join('')}</select></div>
+        <div style="flex:2 1 220px"><label for="a-busca">Buscar produto</label><input id="a-busca" type="search" placeholder="Código ou descrição"></div>
+      </div>
+      <details class="mais-filtros"><summary>Mais filtros</summary><div class="row">
+        <div><label for="a-conf">Conferente</label><select id="a-conf"><option value="">Todos</option>${listaConferentes().map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
+        <div><label for="a-niv">Criticidade</label><select id="a-niv"><option value="">Todas</option>${Object.entries(NIVEL_TXT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
+        <div><label for="a-ord">Ordenar por</label><select id="a-ord"><option value="endereco">Endereço (Pág / Nº)</option><option value="dias">Dias para vencer</option><option value="produto">Produto</option></select></div>
+      </div></details>
+    </div>
+    <div class="kpis" id="a-kpis"></div>
+    <div id="a-lista"></div>
+  </section>
+  <section id="a-outro" hidden>
+    <div class="seg sub" id="a-cad" hidden>
+      <button type="button" data-c="prod">Produtos</button>
+      <button type="button" data-c="conf">Conferentes</button>
+      <button type="button" data-c="regras">Regras e exportação</button>
+      <button type="button" data-c="hist">Histórico</button>
+    </div>
+    <div id="a-corpo"></div>
+  </section>`;
 
   const sel = { data: $('#a-data'), armazem: $('#a-arm'), conferente: $('#a-conf'), nivel: $('#a-niv'), ordem: $('#a-ord'), busca: $('#a-busca') };
-  Object.entries(sel).forEach(([k, el]) => { el.value = f[k]; el.oninput = () => { f[k] = el.value; LS.set('inv.filtros', f); desenhar(); }; });
-  app.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { f.aba = b.dataset.aba; LS.set('inv.filtros', f); desenhar(); });
+  Object.entries(sel).forEach(([k, el]) => { el.value = f[k]; el.oninput = () => { f[k] = el.value; guardaFiltros(); desenhar(); }; });
+  if (f.conferente || f.nivel || f.ordem !== 'endereco') $('.mais-filtros').open = true;
+  app.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { f.aba = b.dataset.aba; guardaFiltros(); desenhar(); });
+  app.querySelectorAll('#a-vis button').forEach(b => b.onclick = () => { f.vis = b.dataset.v; guardaFiltros(); desenhar(); });
+  app.querySelectorAll('#a-cad button').forEach(b => b.onclick = () => { f.cad = b.dataset.c; guardaFiltros(); desenhar(); });
   $('#a-atual').onclick = () => carregar(true);
   $('#a-xlsx').onclick = () => exportarExcel(filtrados(), nomeArquivo());
   $('#a-mail').onclick = () => dialogoEmail(filtrados());
+  $('#a-imp').onclick = () => {
+    const box = $('#a-imp-box'); box.hidden = !box.hidden;
+    $('#a-imp').setAttribute('aria-pressed', !box.hidden);
+    if (!box.hidden) abaImportar(box);
+  };
   if (usaApi) $('#a-sair').onclick = async () => { await DB.sair(); rota(); };
   const nomeArquivo = () => `Painel de Controle ${f.data ? fmtBR(f.data).replace(/\//g, '-') : 'todas as datas'}${f.armazem ? ' ' + f.armazem : ''}`;
 
@@ -81,24 +115,30 @@ async function telaAnalista() {
   }
 
   function desenhar() {
-    const rows = filtrados();
-    const cnt = n => rows.filter(r => r.crit.nivel === n).length;
     const ult = listaConferentes().map(c => { const r = dados.filter(x => x.conferente === c && (!f.data || x.inventario_data === f.data)).sort((a, b) => (b.enviado_em || '').localeCompare(a.enviado_em || ''))[0]; return `${esc(c)}: ${r ? 'recebido ' + fmtHora(r.enviado_em) : 'nada recebido'}`; }).join(' · ');
     $('#a-sub').innerHTML = ult;
-    const totalUn = rows.reduce((s, r) => s + (r.total || 0), 0);
-    $('#a-kpis').innerHTML = [
-      [rows.length, 'linhas'], [new Set(rows.map(r => r.material)).size, 'produtos'], [fmtN(totalUn), 'unidades no total'],
-      [cnt('vencido'), 'vencidos'], [cnt('critico'), 'críticos'], [cnt('atencao'), 'em atenção']
-    ].map(([v, t]) => `<div class="kpi"><b>${v}</b><span>${t}</span></div>`).join('');
     app.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.aba === f.aba));
-    $('.filtros').hidden = ['importar', 'prod', 'cfg', 'inv'].includes(f.aba);
-    const corpo = $('#a-corpo');
-    if (f.aba === 'importar') return abaImportar(corpo);
-    if (f.aba === 'inv') return abaInventarios(corpo);
-    if (f.aba === 'div') return abaDivergencias(corpo, rows);
-    if (f.aba === 'prod') return abaProdutos(corpo);
-    if (f.aba === 'cfg') return abaConfig(corpo);
-    corpo.innerHTML = f.aba === 'cons' ? tabelaConsolidado(rows) : tabelaPainel(rows);
+    app.querySelectorAll('#a-vis button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === f.vis));
+    app.querySelectorAll('#a-cad button').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === f.cad));
+    const emContagens = f.aba === 'contagens';
+    $('#a-cont').hidden = !emContagens; $('#a-outro').hidden = emContagens; $('#a-cad').hidden = f.aba !== 'cad';
+    if (!emContagens) {
+      const corpo = $('#a-corpo');
+      if (f.aba === 'inv') return abaInventarios(corpo);
+      if (f.cad === 'prod') return abaProdutos(corpo);
+      return abaConfig(corpo, f.cad);
+    }
+    const rows = filtrados();
+    const cnt = n => rows.filter(r => r.crit.nivel === n).length;
+    const totalUn = rows.reduce((s, r) => s + (r.total || 0), 0);
+    $('#a-kpis').hidden = f.vis === 'div';
+    $('#a-kpis').innerHTML = [
+      [rows.length, 'linhas'], [new Set(rows.map(r => r.material)).size, 'produtos'], [fmtN(totalUn), 'unidades'],
+      [cnt('vencido'), 'vencidos', 'vencido'], [cnt('critico'), 'críticos', 'critico'], [cnt('atencao'), 'em atenção', 'atencao']
+    ].map(([v, t, n]) => `<div class="kpi${n && v ? ' k-' + n : ''}"><b>${v}</b><span>${t}</span></div>`).join('');
+    const corpo = $('#a-lista');
+    if (f.vis === 'div') return abaDivergencias(corpo, rows);
+    corpo.innerHTML = f.vis === 'produto' ? tabelaConsolidado(rows) : tabelaPainel(rows);
     corpo.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
       if (!confirm('Excluir esta linha? Ela sai do painel para todos, mas fica guardada no histórico e pode ser restaurada.')) return;
       try { await DB.excluir(b.dataset.del); dados = dados.filter(r => r.id !== b.dataset.del); desenhar(); toast('Linha excluída'); } catch (e) { toast('Erro ao excluir: ' + e.message); }
@@ -106,7 +146,7 @@ async function telaAnalista() {
   }
 
   function tabelaPainel(rows) {
-    if (!rows.length) return '<div class="card muted">Nenhuma contagem com esses filtros. Os conferentes enviam pelo app ou você importa o arquivo deles na aba Importar.</div>';
+    if (!rows.length) return '<div class="card muted">Nenhuma contagem com esses filtros. Os conferentes enviam pelo app ou você importa o arquivo deles com o botão Importar arquivo.</div>';
     return `<div class="scroll painel"><table><thead>
       <tr class="g"><th colspan="2" class="g-end">Endereço</th><th colspan="2">Produto</th><th colspan="4">Quantidade</th><th class="g-val">Válido até</th><th class="g-dias">Dias</th><th colspan="2"></th></tr>
       <tr><th class="num">Pág</th><th class="num">Nº</th><th>Produto</th><th>Descrição</th><th class="num">Palete</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total</th><th>Data</th><th>Dias p Venc</th><th>Conferente</th><th></th></tr></thead><tbody>
@@ -139,15 +179,16 @@ async function telaAnalista() {
     </tbody></table></div>`;
   }
 
-  /* ---- aba Importar: arquivos exportados pelos conferentes ---- */
+  /* ---- Importar arquivo: contagens exportadas pelos conferentes (abre dentro de Contagens) ---- */
   function abaImportar(corpo) {
     let prontas = [];
     corpo.innerHTML = `<div class="card">
-      <h2 style="margin-top:0">Importar contagem dos conferentes</h2>
-      <p class="muted">Selecione um ou mais arquivos que os conferentes exportaram pelo app (aba <b>Exportar</b>). Pode ser Excel (.xlsx) ou CSV. Linhas que já estão no painel não são duplicadas.</p>
+      <div class="row-tit"><h2 style="margin:0">Importar contagem dos conferentes</h2><button class="mini" id="i-fechar" type="button">Fechar</button></div>
+      <p class="muted">Selecione um ou mais arquivos que os conferentes exportaram pelo app (aba <b>Enviar</b>, em Outras formas de enviar). Pode ser Excel (.xlsx) ou CSV. Linhas que já estão no painel não são duplicadas.</p>
       <label for="i-arq">Arquivos</label><input type="file" id="i-arq" accept=".xlsx,.csv" multiple>
       <div id="i-prev" style="margin-top:12px"></div>
     </div>`;
+    $('#i-fechar').onclick = fecharImportar;
     $('#i-arq').onchange = async e => {
       const files = [...e.target.files]; if (!files.length) return;
       $('#i-prev').innerHTML = '<p class="muted">Lendo arquivos…</p>';
@@ -175,11 +216,16 @@ async function telaAnalista() {
           const b = $('#i-ok'); b.disabled = true; b.textContent = 'Importando…';
           try {
             for (let i = 0; i < novas.length; i += 500) await DB.enviar(novas.slice(i, i + 500).map(({ _arq, ...r }) => r));
-            toast(`${novas.length} linhas importadas`); f.aba = 'painel'; LS.set('inv.filtros', f); await carregar();
+            toast(`${novas.length} linhas importadas`); fecharImportar(); f.vis = 'linhas'; LS.set('inv.filtros', f); await carregar();
           } catch (err) { toast('Erro ao importar: ' + err.message); b.disabled = false; b.textContent = 'Tentar de novo'; }
         };
       } catch (err) { console.error(err); $('#i-prev').innerHTML = `<p class="warn">Não foi possível ler: ${esc(err.message)}</p>`; }
     };
+  }
+
+  function fecharImportar() {
+    const box = $('#a-imp-box'); if (!box) return;
+    box.hidden = true; box.innerHTML = ''; $('#a-imp').setAttribute('aria-pressed', 'false');
   }
 
   function abaProdutos(corpo) {
@@ -297,13 +343,14 @@ async function telaAnalista() {
       try { await (fechar ? DB.fecharInventario : DB.reabrirInventario)(b.dataset.d, b.dataset.a); toast(fechar ? 'Inventário fechado' : 'Inventário reaberto'); abaInventarios(corpo); }
       catch (e) { toast('Erro: ' + e.message); }
     });
-    corpo.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => { f.data = b.dataset.ver; f.armazem = b.dataset.a; f.aba = 'painel'; Object.entries(sel).forEach(([k, el]) => el.value = f[k]); LS.set('inv.filtros', f); desenhar(); });
+    corpo.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => { f.data = b.dataset.ver; f.armazem = b.dataset.a; f.aba = 'contagens'; f.vis = 'linhas'; Object.entries(sel).forEach(([k, el]) => el.value = f[k]); LS.set('inv.filtros', f); desenhar(); });
   }
 
-  /* ---- aba Configurações: regras, exportação, depósitos, conferentes e histórico ---- */
-  async function abaConfig(corpo) {
+  /* ---- Cadastros: regras e exportação, conferentes ou histórico (uma parte por vez) ---- */
+  async function abaConfig(corpo, parte) {
     const c = cfgAnalista();
-    corpo.innerHTML = `<form class="card" id="cfg-f">
+    const PARTES = {
+      regras: `<form class="card" id="cfg-f">
       <h2 style="margin-top:0">Cores de dias para vencer</h2>
       <p class="muted small">Regra da planilha: % da vida útil já usada (shelf life utilizado), com a vida útil da planilha do SKU. Produto sem vida útil cadastrada usa os dias. Vale para a analista e para o app dos conferentes.</p>
       <div class="row"><div><label for="cfg-dc">Crítico até (dias)</label><input id="cfg-dc" inputmode="numeric" value="${c.diasCritico}"></div>
@@ -315,13 +362,15 @@ async function telaAnalista() {
       ${listaArmazens().map(a => `<div><label for="cfg-dep-${esc(a)}">Depósito do ${esc(a)}</label><input id="cfg-dep-${esc(a)}" value="${esc(c['dep' + a] || '')}" placeholder="Ex.: PACB"></div>`).join('')}</div>
       <h2>E-mail</h2>
       <div><label for="cfg-mail">Destinatário padrão</label><input id="cfg-mail" type="email" value="${esc(c.email)}" placeholder="nome@empresa.com.br"></div>
-      <button class="pri" style="margin-top:12px">Salvar configurações</button></form>
-    <div class="card"><h2 style="margin-top:0">Conferentes</h2>
+      <button class="pri" style="margin-top:12px">Salvar configurações</button></form>`,
+      conf: `<div class="card"><h2 style="margin-top:0">Conferentes</h2>
       <p class="muted small">A ordem define o link de cada um (#conferente-1, #conferente-2…). Desative em vez de apagar: o nome continua nas contagens antigas.</p>
       <div id="cfg-conf"><p class="muted">Carregando…</p></div>
-      <form class="row" id="cfg-novo" style="margin-top:8px"><div><label for="cfg-nome">Novo conferente</label><input id="cfg-nome" maxlength="60" placeholder="Nome como aparece na folha"></div><button style="flex:0 1 auto;align-self:end">Adicionar</button></form></div>
-    <div class="card"><h2 style="margin-top:0">Histórico de alterações</h2><div id="cfg-hist"><p class="muted">Carregando…</p></div></div>`;
-    $('#cfg-f').onsubmit = async e => {
+      <form class="row" id="cfg-novo" style="margin-top:8px"><div><label for="cfg-nome">Novo conferente</label><input id="cfg-nome" maxlength="60" placeholder="Nome como aparece na folha"></div><button style="flex:0 1 auto;align-self:end">Adicionar</button></form></div>`,
+      hist: `<div class="card"><h2 style="margin-top:0">Histórico de alterações</h2><div id="cfg-hist"><p class="muted">Carregando…</p></div></div>`
+    };
+    corpo.innerHTML = PARTES[parte] || PARTES.regras;
+    if ($('#cfg-f')) $('#cfg-f').onsubmit = async e => {
       e.preventDefault();
       const regras = { diasCritico: +$('#cfg-dc').value || 15, diasAtencao: +$('#cfg-da').value || 45, usoCritico: +$('#cfg-crit').value || 35, usoAtencao: +$('#cfg-aten').value || 20 };
       const exp = { centro: $('#cfg-centro').value.trim(), email: $('#cfg-mail').value.trim() };
@@ -343,7 +392,7 @@ async function telaAnalista() {
         });
       } catch (e) { $('#cfg-conf').innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
     }
-    $('#cfg-novo').onsubmit = async e => {
+    if ($('#cfg-novo')) $('#cfg-novo').onsubmit = async e => {
       e.preventDefault(); const nome = $('#cfg-nome').value.trim(); if (nome.length < 2) return;
       try { await DB.novoConferente(nome); $('#cfg-nome').value = ''; await carregarCadastros(); conferentes(); toast('Conferente adicionado'); } catch (err) { toast('Erro: ' + err.message); }
     };
@@ -357,7 +406,8 @@ async function telaAnalista() {
         });
       } catch (e) { $('#cfg-hist').innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
     }
-    conferentes(); historico();
+    if (parte === 'conf') conferentes();
+    if (parte === 'hist') historico();
   }
 
   // Traz para este navegador as configurações guardadas no servidor (centro, e-mail, depósitos)
@@ -374,7 +424,7 @@ async function telaAnalista() {
   desenhar();
   await Promise.all([carregarCadastros(), sincronizarConfig()]);
   await carregar();
-  timer = setInterval(() => { if (!document.hidden && (f.aba === 'painel' || f.aba === 'cons')) carregar(); }, 30000);
+  timer = setInterval(() => { if (!document.hidden && f.aba === 'contagens' && f.vis !== 'div' && $('#a-imp-box').hidden) carregar(); }, 30000);
 }
 
 function telaLogin() {

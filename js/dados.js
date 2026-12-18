@@ -127,7 +127,6 @@ const DB = usaApi ? {
   async auditoria() { return demo.get('auditoria', []); },
   async sessao() { return { demo: true }; }, async entrar() {}, async sair() {}
 };
-$('#mode').textContent = usaApi ? 'Online' : 'Demonstração'; $('#mode').title = usaApi ? 'Conectado ao banco de dados' : 'Modo demonstração: dados só neste navegador'; if (!usaApi) $('#mode').classList.add('demo');
 
 let PRODUTOS = new Map((LS.get('inv.cache.produtos', []) || []).map(p => [String(p.codigo), p]));
 async function carregarProdutos() {

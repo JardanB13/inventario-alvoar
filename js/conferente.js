@@ -11,15 +11,16 @@ function telaConferente(n) {
   let fila = LS.get(kFila, []);
   let exclusoes = LS.get(kExcl, []); // ids já enviados que o conferente apagou: avisa o servidor no próximo envio
   const pref = Object.assign({ armazem: armazens[0] || 'FRIO', data: hoje(), pagina: 1, aba: 'contagem' }, LS.get(kPref, {}));
+  if (!['contagem', 'exportar'].includes(pref.aba)) pref.aba = 'contagem';
   if (!armazens.includes(pref.armazem) && armazens.length) pref.armazem = armazens[0];
   let editando = null;
-  $('#who').textContent = nome;
   const salvaPref = () => LS.set(kPref, pref);
   const salvaFila = () => { LS.set(kFila, fila); LS.set(kExcl, exclusoes); };
   const daPagina = () => fila.filter(r => r.inventario_data === pref.data && Number(r.pagina) === Number(pref.pagina)).sort((a, b) => a.numero - b.numero);
   const proximoNumero = () => daPagina().reduce((mx, r) => Math.max(mx, Number(r.numero) || 0), 0) + 1;
 
   app.innerHTML = `
+  <div class="pag-top"><h1>${esc(nome)}</h1></div>
   <div class="card cab">
     <div class="row">
       <div class="arm"><label>Armazém</label><div class="seg" id="c-arm">${armazens.map(a => `<button type="button" data-a="${esc(a)}">${esc(a)}</button>`).join('')}</div></div>
@@ -27,7 +28,7 @@ function telaConferente(n) {
       <div class="pag"><label for="c-pag">Página</label><div class="passo"><button type="button" id="c-pmenos" aria-label="Página anterior">−</button><input id="c-pag" inputmode="numeric"><button type="button" id="c-pmais" aria-label="Próxima página">+</button></div></div>
     </div>
   </div>
-  <div class="tabs" role="tablist"><button role="tab" data-aba="contagem">Contagem</button><button role="tab" data-aba="exportar">Exportar</button></div>
+  <div class="tabs" role="tablist"><button role="tab" data-aba="contagem">Anotar</button><button role="tab" data-aba="exportar">Enviar <span class="cont" id="c-pend" hidden></span></button></div>
   <div id="c-corpo"></div>`;
 
   const segs = [...app.querySelectorAll('#c-arm button')];
@@ -39,7 +40,14 @@ function telaConferente(n) {
   fPag.onchange = () => setPag(fPag.value); $('#c-pmenos').onclick = () => setPag(pref.pagina - 1); $('#c-pmais').onclick = () => setPag(pref.pagina + 1);
   app.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { pref.aba = b.dataset.aba; salvaPref(); desenhaAba(); });
 
+  // quantas alterações ainda não foram para a analista (aparece na aba Enviar)
+  function atualizaPend() {
+    const n = fila.filter(r => r.status === 'pendente').length + exclusoes.length;
+    const el = $('#c-pend'); el.textContent = n || ''; el.hidden = !n;
+  }
+
   function desenhaAba() {
+    atualizaPend();
     app.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.aba === pref.aba));
     if (pref.aba === 'exportar') abaExportar(); else abaContagem();
   }
@@ -125,8 +133,7 @@ function telaConferente(n) {
 
     function lista() {
       const rows = daPagina();
-      const pend = fila.filter(r => r.status === 'pendente').length + exclusoes.length;
-      f('c-cont').textContent = `${rows.length} linhas nesta página · ${pend} para enviar`;
+      f('c-cont').textContent = `${rows.length} ${rows.length === 1 ? 'linha' : 'linhas'}`; atualizaPend();
       f('c-lista').innerHTML = rows.length ? rows.map(r => {
         const c = criticidade(r.validade, PRODUTOS.get(r.material), r.inventario_data);
         const sel = editando?.id === r.id ? ' sel' : '';
@@ -147,27 +154,30 @@ function telaConferente(n) {
 
   /* ---- aba Exportar ---- */
   function abaExportar() {
+    atualizaPend();
     const doDia = fila.filter(r => r.inventario_data === pref.data);
     const pend = fila.filter(r => r.status === 'pendente');
     const recusadas = fila.filter(r => r.status === 'recusado');
     const aEnviar = pend.length + exclusoes.length;
     const paginas = [...new Set(doDia.map(r => r.pagina))].sort((a, b) => a - b);
     $('#c-corpo').innerHTML = `
-    <div class="card">
-      <h2 style="margin-top:0">Contagem de ${fmtBR(pref.data)}</h2>
-      <div class="kpis"><div class="kpi"><b>${doDia.length}</b><span>linhas</span></div><div class="kpi"><b>${paginas.length}</b><span>páginas${paginas.length ? ' (' + paginas.join(', ') + ')' : ''}</span></div><div class="kpi"><b>${aEnviar}</b><span>ainda não enviadas</span></div></div>
-    </div>
-    ${recusadas.length ? `<div class="card aviso"><h2 style="margin-top:0">${recusadas.length} linha(s) não entraram</h2>
+    ${recusadas.length ? `<div class="card aviso"><h2>${recusadas.length === 1 ? '1 linha não entrou' : recusadas.length + ' linhas não entraram'}</h2>
       <ul class="small">${recusadas.map(r => `<li>Pág ${esc(r.pagina)} Nº ${esc(r.numero)} (${esc(r.material)}): ${esc(r.motivo || 'recusada pelo servidor')}</li>`).join('')}</ul>
-      <p class="muted small">Corrija a linha ou fale com a analista. Se ela reabrir o inventário, toque em uma das linhas, salve e envie de novo.</p></div>` : ''}
-    <div class="card acoes">
-      <button class="pri wide" id="e-enviar" ${aEnviar ? '' : 'disabled'}>${aEnviar ? `Enviar direto para a analista (${aEnviar})` : 'Tudo já foi enviado'}</button>
-      <p class="muted small">Vai direto para o Painel de Controle, pela internet. Correções e exclusões de linhas já enviadas também vão.</p>
-      <button class="wide" id="e-arquivo" ${doDia.length ? '' : 'disabled'}>Baixar arquivo da contagem (Excel)</button>
-      <button class="wide" id="e-share" ${doDia.length ? '' : 'disabled'} hidden>Compartilhar arquivo (WhatsApp, e-mail…)</button>
-      <p class="muted small">A analista importa este arquivo na aba <b>Importar</b> do painel. Linhas repetidas não duplicam.</p>
-      <button class="wide" id="e-copiar" ${doDia.length ? '' : 'disabled'}>Copiar como texto</button>
-    </div>`;
+      <p class="muted small">Corrija a linha em Anotar ou fale com a analista. Se ela reabrir o inventário, abra a linha, salve e envie de novo.</p></div>` : ''}
+    <div class="card envio">
+      <h2>Enviar para a analista</h2>
+      <p class="muted">${aEnviar ? `${aEnviar} ${aEnviar === 1 ? 'alteração' : 'alterações'} para enviar.` : 'Tudo já foi enviado.'} Contagem de ${fmtBR(pref.data)}: ${doDia.length} ${doDia.length === 1 ? 'linha' : 'linhas'}${paginas.length ? (paginas.length === 1 ? ' na página ' + paginas[0] : ` em ${paginas.length} páginas`) : ''}.</p>
+      <button class="pri wide grande" id="e-enviar" ${aEnviar ? '' : 'disabled'}>${aEnviar ? `Enviar agora (${aEnviar})` : 'Nada para enviar'}</button>
+      <p class="muted small">Correções e exclusões de linhas já enviadas também vão. Sem internet, os dados ficam guardados no celular.</p>
+    </div>
+    <details class="card mais"><summary>Sem internet? Outras formas de enviar</summary>
+      <div class="acoes">
+        <button class="wide" id="e-arquivo" ${doDia.length ? '' : 'disabled'}>Baixar arquivo da contagem (Excel)</button>
+        <button class="wide" id="e-share" ${doDia.length ? '' : 'disabled'} hidden>Compartilhar arquivo (WhatsApp, e-mail…)</button>
+        <button class="wide" id="e-copiar" ${doDia.length ? '' : 'disabled'}>Copiar como texto</button>
+        <p class="muted small">A analista importa o arquivo no painel. Linhas repetidas não duplicam.</p>
+      </div>
+    </details>`;
     const nomeArq = `Contagem ${nome} ${fmtBR(pref.data).replace(/\//g, '-')}`;
     $('#e-enviar').onclick = async () => {
       const b = $('#e-enviar'); b.disabled = true; b.textContent = 'Enviando…';
