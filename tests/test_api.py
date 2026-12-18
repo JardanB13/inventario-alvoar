@@ -135,3 +135,18 @@ def test_migracao_em_banco_antigo(tmp_path):
     with eng.connect() as c:
         assert c.execute(text("SELECT qtd_caixas, excluido_em FROM inv_contagens")).one() == (5, None)
         assert c.execute(text("SELECT count(*) FROM inv_conferentes")).scalar() == 2
+
+
+def test_vivo_nao_depende_do_banco(cliente):
+    assert cliente.get("/vivo").json() == {"ok": True}
+
+
+def test_saude_responde_503_quando_o_banco_cai(cliente, monkeypatch):
+    from api import banco
+
+    class Quebrado:
+        def connect(self):
+            raise RuntimeError("banco dormindo")
+    monkeypatch.setattr(banco, "engine", Quebrado())
+    r = cliente.get("/saude")
+    assert r.status_code == 503 and r.json()["ok"] is False

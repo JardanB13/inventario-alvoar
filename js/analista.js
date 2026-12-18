@@ -111,7 +111,7 @@ async function telaAnalista() {
       sel.data.value = f.data;
       desenhar();
       if (avisar) toast('Dados atualizados');
-    } catch (err) { console.error(err); if (err.status === 401) return telaLogin(); toast('Erro ao buscar os dados: ' + (err.message || err)); desenhar(); }
+    } catch (err) { console.error(err); if (err.status === 401) return telaLogin(); toast(err.foraDoAr ? 'Servidor fora do ar no momento. As contagens dos conferentes ficam guardadas nos celulares; tente de novo em alguns minutos.' : 'Erro ao buscar os dados: ' + (err.message || err), err.foraDoAr ? 6000 : 2800); desenhar(); }
   }
 
   function desenhar() {

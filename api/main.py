@@ -20,6 +20,8 @@ Organização:
 from __future__ import annotations
 
 import logging
+import threading
+import time
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -30,7 +32,7 @@ from .rotas import cadastros, contagens, inventarios, produtos, site, sistema
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
 
-def preparar_banco() -> None:
+def _preparar_banco() -> None:
     if config.MIGRACOES_AUTOMATICAS:
         versao = migracoes.aplicar()
     else:
@@ -44,6 +46,31 @@ def preparar_banco() -> None:
         config.log.warning("Não foi possível carregar o cadastro SKU: %s", e)
 
 
+def preparar_banco(tentativas: int = 3) -> bool:
+    """Prepara o banco sem derrubar o servidor. O Neon grátis também "dorme" e pode demorar
+    para responder; antes, uma falha aqui travava a inicialização e o Render mostrava 502.
+    Agora tenta algumas vezes e, se não der, o servidor sobe assim mesmo e continua tentando
+    em segundo plano (o site abre e o /saude mostra que o banco está indisponível)."""
+    for n in range(1, tentativas + 1):
+        try:
+            _preparar_banco()
+            sistema.BANCO["pronto"] = True
+            sistema.BANCO["erro"] = None
+            return True
+        except Exception as e:  # noqa: BLE001
+            sistema.BANCO["erro"] = str(e).splitlines()[0][:200]
+            config.log.warning("Banco indisponível (tentativa %s/%s): %s", n, tentativas, sistema.BANCO["erro"])
+            if n < tentativas:
+                time.sleep(3 * n)
+    return False
+
+
+def _insistir_no_banco() -> None:
+    while not preparar_banco(tentativas=1):
+        time.sleep(20)
+    config.log.info("Banco conectado e estrutura conferida.")
+
+
 def criar_app() -> FastAPI:
     app = FastAPI(title="Inventário Alvoar", docs_url=None, redoc_url=None)
     app.add_middleware(CORSMiddleware, allow_origins=config.ORIGENS,
@@ -55,5 +82,6 @@ def criar_app() -> FastAPI:
     return app
 
 
-preparar_banco()
+if not preparar_banco():
+    threading.Thread(target=_insistir_no_banco, name="preparar-banco", daemon=True).start()
 app = criar_app()
