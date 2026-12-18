@@ -17,10 +17,10 @@ addEventListener('hashchange', rota);
 function telaInicio() {
   document.body.dataset.arm = '';
   app.innerHTML = `<section class="inicio"><h1>Quem vai usar?</h1>
-  <p class="muted">Conferentes anotam a contagem no celular. A analista recebe tudo no Painel de Controle.</p>
+  <p class="muted">Conferentes anotam a contagem no celular. A analista recebe tudo no painel.</p>
   <nav class="roles">
-    ${listaConferentes().map((c, i) => `<a href="#conferente-${i + 1}"><span class="ico">${i + 1}</span><span><b>${esc(c)}</b><span class="muted">Anotar a contagem da folha</span></span><span class="seta" aria-hidden="true">›</span></a>`).join('')}
-    <a href="#analista" class="analista"><span class="ico">A</span><span><b>Analista de inventário</b><span class="muted">Painel de Controle, divergências, importação e Excel</span></span><span class="seta" aria-hidden="true">›</span></a>
+    ${listaConferentes().map((c, i) => `<a href="#conferente-${i + 1}"><span class="ico">${i + 1}</span><span><b>${esc(c)}</b><span class="muted">Anotar produto, quantidade e validade</span></span><span class="seta" aria-hidden="true">›</span></a>`).join('')}
+    <a href="#analista" class="analista"><span class="ico">A</span><span><b>Analista de inventário</b><span class="muted">Contagens, inventários, cadastros e Excel</span></span><span class="seta" aria-hidden="true">›</span></a>
   </nav>
   ${usaApi ? '' : '<p class="warn small" style="margin-top:16px">Modo demonstração: os dados ficam só neste navegador.</p>'}</section>`;
 }
