@@ -180,7 +180,7 @@ function telaConferente(n) {
         salvaFila();
         toast(recus.size ? `${pend.length - recus.size} enviadas, ${recus.size} não entraram (veja o motivo)` : `${aEnviar} alterações enviadas`);
       }
-      catch (err) { toast('Não foi possível enviar (' + err.message + '). Os dados continuam no celular; use o arquivo ou tente de novo.'); }
+      catch (err) { toast(err.foraDoAr ? 'Servidor fora do ar agora. Nada se perdeu: as contagens estão guardadas no celular. Tente de novo mais tarde ou envie o arquivo.' : 'Não foi possível enviar (' + err.message + '). Os dados continuam no celular; use o arquivo ou tente de novo.', 6000); }
       abaExportar();
     };
     $('#e-arquivo').onclick = async () => { const blob = await arquivoConferente(doDia); if (blob) baixar(blob, nomeArq + '.xlsx'); };

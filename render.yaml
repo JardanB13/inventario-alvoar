@@ -4,7 +4,7 @@ services:
     name: inventario-alvoar
     runtime: docker
     plan: free
-    healthCheckPath: /saude
+    healthCheckPath: /vivo     # leve: não acorda o banco a cada 5 s (o /saude completo continua existindo)
     envVars:
       - key: DATABASE_URL
         sync: false          # cole a connection string do Neon (o mesmo banco da frota e dos paletes)

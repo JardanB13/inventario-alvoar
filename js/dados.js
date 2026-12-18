@@ -31,9 +31,11 @@ async function api(caminho, opt = {}) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), opt.timeout || 75000);
   let r;
   try { r = await fetch(API + caminho, { ...opt, signal: ctl.signal, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(opt.headers || {}) } }); }
-  catch (e) { const err = new Error(e.name === 'AbortError' ? 'o servidor demorou para responder; tente de novo' : 'sem conexão com o servidor'); err.status = 0; throw err; }
+  catch (e) { const err = new Error(e.name === 'AbortError' ? 'o servidor demorou para responder; tente de novo' : 'sem conexão com o servidor'); err.status = 0; err.foraDoAr = true; throw err; }
   finally { clearTimeout(t); }
   if (r.status === 401 && caminho !== '/api/login') { LS.set('inv.token', ''); }
+  // 502/503/504: o servidor do Render está fora do ar ou ainda acordando (a página de erro nem é JSON)
+  if ([502, 503, 504].includes(r.status) && caminho !== '/saude') { const e = new Error('servidor fora do ar no momento (' + r.status + ')'); e.status = r.status; e.foraDoAr = true; throw e; }
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} const e = new Error(typeof m === 'string' ? m : JSON.stringify(m)); e.status = r.status; throw e; }
   return r.json();
 }

@@ -75,7 +75,8 @@ inv_config (regras, exportação) · inv_auditoria (histórico) · inv_schema_ve
 | `POST /api/produtos` | Analista | Token |
 | `GET/POST/PATCH /api/conferentes`, `GET/PATCH /api/armazens` | Analista | Token |
 | `PUT /api/config/regras`, `GET/PUT /api/config/exportacao`, `GET /api/auditoria` | Analista | Token |
-| `GET /saude` | Render (checagem) e conferência da versão do banco | Não |
+| `GET /vivo` | Checagem do Render (não toca no banco) | Não |
+| `GET /saude` | Conferência completa: banco e versão da estrutura (503 se o banco cair) | Não |
 
 ## Estrutura do repositório
 
