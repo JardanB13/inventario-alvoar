@@ -6,7 +6,7 @@ window.INV_CONFIG = {
 
   // Conferentes e armazéns vêm do servidor (a analista cadastra em Configurações).
   // Estas listas só valem no modo demonstração ou no primeiro acesso sem sinal.
-  CONFERENTES: ['Conferente 1', 'Conferente 2'],
+  CONFERENTES: ['Conferente 1'],
   ARMAZENS: ['FRIO', 'SECO'],
 
   // Nome que aparece no topo
