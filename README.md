@@ -11,7 +11,7 @@ Hoje dois conferentes contam os armazéns FRIO e SECO e anotam em folhas: págin
 | Quem | Onde | O que faz |
 |---|---|---|
 | Conferente | Celular, pelo navegador (`#conferente-1`; hoje só o Conferente 1 conta tudo) | Anotam o produto (código), a quantidade em **palete, caixas e unidades** (com o total em unidades na hora) e a validade (`24-1`), e tocam em Adicionar. O Nº da linha é automático. Duas abas: **Anotar** e **Enviar**. Em Enviar, um botão manda tudo para a analista (inclusive correções e exclusões de linhas já enviadas); sem internet, geram o arquivo da contagem. Funciona sem sinal. |
-| Analista de inventário | Computador (`#analista`) | Quatro abas: **1ª contagem** (visões Linhas, Por produto e Conferente 1 × 2, com importar arquivo, e-mail, Excel e **Limpar** a data), **Físico × Sistema** (confronta a planilha da contagem com a do sistema e mostra as pendências), **2ª contagem** e **3ª contagem** (recontagem só dos itens com erro no Físico × Sistema, com Corrigir e exportar), e o botão **Configurações** com Inventários (abrir/fechar cada data + armazém), Produtos, Conferentes, Regras e exportação e Histórico. Baixa o Excel e monta o e-mail. |
+| Analista de inventário | Computador (`#analista`) | Quatro abas: **1ª contagem** (visões Linhas e Por produto, com importar arquivo, e-mail, Excel e **Limpar** a data), **2ª contagem** e **3ª contagem** (recontagem só dos itens com erro no Físico × Sistema, com Corrigir e exportar) e **Físico × Sistema** (confronta a planilha da contagem com a do sistema e mostra as pendências), e o botão **Configurações** com Inventários (abrir/fechar cada data + armazém), Produtos, Conferentes, Regras e exportação e Histórico. Baixa o Excel e monta o e-mail. |
 
 ### Regras principais
 
