@@ -123,6 +123,9 @@ Dockerfile, render.yaml       publicação da API no Render
 
 ### Site (GitHub Pages)
 
+A cada versão nova, aumente juntos o `CACHE` do `sw.js` e o `?v=` dos arquivos no `index.html`: assim celulares e computadores pegam a versão nova na primeira vez que abrem ou recarregam a página (e continua abrindo sem internet).
+
+
 1. Em `config.js`, `API_URL` aponta para o Render.
 2. Em **Settings > Pages**, branch `main`, pasta `/ (root)`.
 3. Links: `…/#conferente-1`, `…/#conferente-2`, `…/#analista`. No celular, **Adicionar à tela inicial**.
