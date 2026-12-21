@@ -14,7 +14,9 @@ async function telaAnalista() {
   if (f.aba === 'prod') { f.aba = 'cad'; f.cad = 'prod'; }
   if (f.aba === 'cfg') { f.aba = 'cad'; f.cad = 'regras'; }
   if (!['contagens', 'fxs', 'rc2', 'rc3', 'inv', 'cad'].includes(f.aba)) f.aba = 'contagens';
-  if (!['linhas', 'produto', 'div'].includes(f.vis)) f.vis = 'linhas';
+  // com um conferente só não há o que comparar: a visão Conferente 1 × 2 some
+  const variosConf = listaConferentes().length > 1;
+  if (!['linhas', 'produto', 'div'].includes(f.vis) || (f.vis === 'div' && !variosConf)) f.vis = 'linhas';
   if (!['prod', 'conf', 'regras', 'hist'].includes(f.cad)) f.cad = 'prod';
   const guardaFiltros = () => LS.set('inv.filtros', f);
   let dados = [];
@@ -35,7 +37,7 @@ async function telaAnalista() {
       <div class="seg vis" id="a-vis">
         <button type="button" data-v="linhas">Linhas</button>
         <button type="button" data-v="produto">Por produto</button>
-        <button type="button" data-v="div">Conferente 1 × 2</button>
+        ${variosConf ? '<button type="button" data-v="div">Conferente 1 × 2</button>' : ''}
       </div>
       <div class="acoes-top">
         <button id="a-imp">Importar arquivo</button>
