@@ -143,9 +143,10 @@ def limpar_data(dados: LimparData):
     """Botão Limpar da Data: tira do painel todas as linhas da data (e a 2ª/3ª contagem dela).
     Exclusão lógica, como as outras: as linhas continuam no banco com excluido_por = "limpeza"."""
     agora = b.agora()
-    filtro = [ct.c.inventario_data == dados.inventario_data, ct.c.excluido_em.is_(None)]
+    d = dados.inventario_data  # vazio = todas as datas
+    filtro = [ct.c.excluido_em.is_(None)] + ([ct.c.inventario_data == d] if d else [])
     rc = b.recontagens
-    filtro_rc = [rc.c.inventario_data == dados.inventario_data, rc.c.excluido_em.is_(None)]
+    filtro_rc = [rc.c.excluido_em.is_(None)] + ([rc.c.inventario_data == d] if d else [])
     if dados.armazem:
         filtro.append(ct.c.armazem == dados.armazem)
         filtro_rc.append(rc.c.armazem == dados.armazem)
@@ -154,13 +155,15 @@ def limpar_data(dados: LimparData):
         c.execute(update(rc).where(and_(*filtro_rc)).values(excluido_em=agora))
         # sessões que ficaram sem nenhuma linha saem da lista de inventários
         inv = b.inventarios
-        q = select(inv.c.id, inv.c.armazem).where(inv.c.data == dados.inventario_data)
+        q = select(inv.c.id, inv.c.data, inv.c.armazem)
+        if d:
+            q = q.where(inv.c.data == d)
         if dados.armazem:
             q = q.where(inv.c.armazem == dados.armazem)
         for s in c.execute(q).all():
-            resta = c.execute(select(ct.c.id).where(and_(ct.c.inventario_data == dados.inventario_data, ct.c.armazem == s.armazem,
+            resta = c.execute(select(ct.c.id).where(and_(ct.c.inventario_data == s.data, ct.c.armazem == s.armazem,
                                                        ct.c.excluido_em.is_(None))).limit(1)).first()
             if resta is None:
                 c.execute(inv.delete().where(inv.c.id == s.id))
-        b.registrar(c, "analista", "limpar", "data", f"{dados.inventario_data:%d/%m/%Y} {dados.armazem or 'todos'}", linhas=n)
+        b.registrar(c, "analista", "limpar", "data", f"{d:%d/%m/%Y} {dados.armazem or 'todos'}" if d else f"todas as datas {dados.armazem or 'todos'}", linhas=n)
     return {"excluidos": n}

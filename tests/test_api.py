@@ -173,3 +173,13 @@ def test_limpar_data(analista):
 
 def test_limpar_exige_login(cliente):
     assert cliente.post("/api/contagens/limpar", json={"inventario_data": "2026-12-18"}).status_code == 401
+
+
+def test_limpar_todas_as_datas(analista):
+    analista.post("/api/contagens", json=[linha("tod-0000001"), linha("tod-0000002", inventario_data="2026-12-17"),
+                                          linha("tod-0000003", inventario_data="2026-12-17", armazem="SECO")])
+    assert analista.post("/api/contagens/limpar", json={"armazem": "FRIO"}).json()["excluidos"] == 2
+    assert [r["id"] for r in analista.get("/api/contagens").json()] == ["tod-0000003"]
+    assert analista.post("/api/contagens/limpar", json={}).json()["excluidos"] == 1
+    assert analista.get("/api/contagens").json() == []
+    assert analista.get("/api/inventarios").json() == []
