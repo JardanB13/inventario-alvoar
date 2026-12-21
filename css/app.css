@@ -207,3 +207,6 @@ details.card.mais[open]>summary{margin-bottom:8px}
 .fx-cols{gap:10px}.fx-cols>div{flex:1 1 160px}.fx-cols select,.fx-cols input{min-height:40px;padding:6px 10px;font-size:14px}
 .fxs td.neg{color:#FF7B72;font-weight:700}.fxs td.pos{color:#F2B160;font-weight:700}
 .fxs input[type=checkbox],#fx-todos{width:18px;height:18px;min-height:0}
+
+.com-botao{display:flex;gap:6px}.com-botao select{flex:1 1 auto}.com-botao button{flex:0 0 auto;min-height:40px;padding:6px 12px;font-size:14px}
+#a-cfg[aria-pressed=true]{border-color:var(--arm);color:var(--navy)}

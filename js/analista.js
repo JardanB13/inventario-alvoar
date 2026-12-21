@@ -21,16 +21,14 @@ async function telaAnalista() {
 
   app.innerHTML = `
   <div class="pag-top">
-    <div><h1>Painel da analista</h1><p class="muted small" id="a-sub"></p></div>
-    <div class="acoes-top"><button id="a-atual">Atualizar</button>${usaApi ? '<button id="a-sair">Sair</button>' : ''}</div>
+    <div><h1>Painel da analista</h1></div>
+    <div class="acoes-top"><button id="a-atual">Atualizar</button><button id="a-cfg">Configurações</button>${usaApi ? '<button id="a-sair">Sair</button>' : ''}</div>
   </div>
   <nav class="tabs" role="tablist">
-    <button role="tab" data-aba="contagens">Contagens</button>
+    <button role="tab" data-aba="contagens">1ª contagem</button>
     <button role="tab" data-aba="fxs">Físico × Sistema</button>
     <button role="tab" data-aba="rc2">2ª contagem</button>
     <button role="tab" data-aba="rc3">3ª contagem</button>
-    <button role="tab" data-aba="inv">Inventários</button>
-    <button role="tab" data-aba="cad">Cadastros</button>
   </nav>
   <section id="a-cont">
     <div class="barra">
@@ -48,7 +46,7 @@ async function telaAnalista() {
     <div id="a-imp-box" hidden></div>
     <div class="card filtros">
       <div class="row">
-        <div><label for="a-data">Data</label><select id="a-data"></select></div>
+        <div><label for="a-data">Data</label><div class="com-botao"><select id="a-data"></select><button type="button" id="a-limpar" title="Apagar a contagem desta data">Limpar</button></div></div>
         <div><label for="a-arm">Armazém</label><select id="a-arm"><option value="">Todos</option>${listaArmazens().map(a => `<option>${esc(a)}</option>`).join('')}</select></div>
         <div style="flex:2 1 220px"><label for="a-busca">Buscar produto</label><input id="a-busca" type="search" placeholder="Código ou descrição"></div>
       </div>
@@ -63,6 +61,7 @@ async function telaAnalista() {
   </section>
   <section id="a-outro" hidden>
     <div class="seg sub" id="a-cad" hidden>
+      <button type="button" data-c="inv">Inventários</button>
       <button type="button" data-c="prod">Produtos</button>
       <button type="button" data-c="conf">Conferentes</button>
       <button type="button" data-c="regras">Regras e exportação</button>
@@ -76,8 +75,22 @@ async function telaAnalista() {
   if (f.conferente || f.nivel || f.ordem !== 'endereco') $('.mais-filtros').open = true;
   app.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { f.aba = b.dataset.aba; guardaFiltros(); desenhar(); });
   app.querySelectorAll('#a-vis button').forEach(b => b.onclick = () => { f.vis = b.dataset.v; guardaFiltros(); desenhar(); });
-  app.querySelectorAll('#a-cad button').forEach(b => b.onclick = () => { f.cad = b.dataset.c; guardaFiltros(); desenhar(); });
+  // Configurações (fora das abas): Inventários e os cadastros
+  app.querySelectorAll('#a-cad button').forEach(b => b.onclick = () => { if (b.dataset.c === 'inv') f.aba = 'inv'; else { f.aba = 'cad'; f.cad = b.dataset.c; } guardaFiltros(); desenhar(); });
+  $('#a-cfg').onclick = () => { f.aba = f.aba === 'cad' || f.aba === 'inv' ? 'contagens' : 'cad'; guardaFiltros(); desenhar(); };
   $('#a-atual').onclick = () => carregar(true);
+  // Limpar: tira do painel a contagem da data escolhida (no armazém do filtro, ou em todos)
+  $('#a-limpar').onclick = async () => {
+    if (!f.data) return toast('Escolha a data que quer apagar');
+    const alvo = dados.filter(r => r.inventario_data === f.data && (!f.armazem || r.armazem === f.armazem));
+    const onde = f.armazem ? `do armazém ${f.armazem}` : 'de todos os armazéns';
+    if (!confirm(`Apagar a contagem de ${fmtBR(f.data)} ${onde}?\n\n${alvo.length} ${alvo.length === 1 ? 'linha sai' : 'linhas saem'} do painel, junto com a 2ª e a 3ª contagem dessa data.`)) return;
+    try {
+      const r = await DB.limparData(f.data, f.armazem);
+      toast(`Contagem de ${fmtBR(f.data)} apagada (${r.excluidos} linhas)`);
+      f.data = ''; guardaFiltros(); await carregar();
+    } catch (e) { toast('Não foi possível apagar: ' + e.message, 5000); }
+  };
   $('#a-xlsx').onclick = () => exportarExcel(filtrados(), nomeArquivo());
   $('#a-mail').onclick = () => dialogoEmail(filtrados());
   $('#a-imp').onclick = () => {
@@ -118,13 +131,13 @@ async function telaAnalista() {
   }
 
   function desenhar() {
-    const ult = listaConferentes().map(c => { const r = dados.filter(x => x.conferente === c && (!f.data || x.inventario_data === f.data)).sort((a, b) => (b.enviado_em || '').localeCompare(a.enviado_em || ''))[0]; return `${esc(c)}: ${r ? 'recebido ' + fmtHora(r.enviado_em) : 'nada recebido'}`; }).join(' · ');
-    $('#a-sub').innerHTML = ult;
+    const emCfg = f.aba === 'cad' || f.aba === 'inv';
+    $('#a-cfg').setAttribute('aria-pressed', emCfg);
     app.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.aba === f.aba));
     app.querySelectorAll('#a-vis button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === f.vis));
-    app.querySelectorAll('#a-cad button').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === f.cad));
+    app.querySelectorAll('#a-cad button').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === 'inv' ? f.aba === 'inv' : f.aba === 'cad' && b.dataset.c === f.cad));
     const emContagens = f.aba === 'contagens';
-    $('#a-cont').hidden = !emContagens; $('#a-outro').hidden = emContagens; $('#a-cad').hidden = f.aba !== 'cad';
+    $('#a-cont').hidden = !emContagens; $('#a-outro').hidden = emContagens; $('#a-cad').hidden = !emCfg;
     if (!emContagens) {
       const corpo = $('#a-corpo');
       if (f.aba === 'inv') return abaInventarios(corpo);
@@ -178,8 +191,7 @@ async function telaAnalista() {
   function tabelaConsolidado(rows) {
     const g = consolidar(rows);
     if (!g.length) return '<div class="card muted">Nada para consolidar.</div>';
-    return `<p class="muted small">Soma de todas as linhas por produto e armazém: o formato para colar na aba "Contagem Física" da planilha de totalização.</p>
-    <div class="scroll painel"><table><thead><tr><th>Armazém</th><th>Produto</th><th>Descrição</th><th class="num">Palete</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total</th><th class="num">Validades</th><th>Menor validade</th><th>Dias p Venc</th></tr></thead><tbody>
+    return `    <div class="scroll painel"><table><thead><tr><th>Armazém</th><th>Produto</th><th>Descrição</th><th class="num">Palete</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total</th><th class="num">Validades</th><th>Menor validade</th><th>Dias p Venc</th></tr></thead><tbody>
     ${g.map(x => `<tr><td>${esc(x.armazem)}</td><td class="prod">${esc(x.material)}</td><td>${esc(x.descricao)}</td><td class="num">${x.pal || ''}</td><td class="num">${x.cx || ''}</td><td class="num">${x.un || ''}</td><td class="num tot">${x.semTotal ? '?' : fmtN(x.total)}</td><td class="num">${x.validades.size}</td><td>${fmtCurta(x.menor)}</td><td class="dias d-${x.nivel || 'sem'}">${x.dias != null ? x.dias + ' dias' : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
   }
@@ -322,7 +334,6 @@ async function telaAnalista() {
     const SIT = { diferente: ['Diferente', 'critico'], falta: ['Só um contou', 'atencao'], igual: ['Bateu', 'ok'] };
     const [n1, n2] = nomes;
     corpo.innerHTML = `<div class="kpis"><div class="kpi"><b>${cont('diferente')}</b><span>quantidades diferentes</span></div><div class="kpi"><b>${cont('falta')}</b><span>contados por um só</span></div><div class="kpi"><b>${cont('igual')}</b><span>bateram</span></div></div>
-    <p class="muted small">Compara produto + validade em cada data e armazém. Endereços em Pág/Nº. Quando falta o fator de conversão, compara palete, caixas e unidades separados.</p>
     ${lst.length ? `<div class="scroll painel"><table><thead><tr><th>Data</th><th>Armazém</th><th>Produto</th><th>Descrição</th><th>Validade</th><th class="num">${esc(n1)}</th><th class="num">${esc(n2)}</th><th class="num">Diferença</th><th>Situação</th></tr></thead><tbody>
     ${lst.map(d => `<tr><td>${fmtCurta(d.inventario_data)}</td><td>${esc(d.armazem)}</td><td class="prod">${esc(d.material)}</td><td>${esc(d.descricao)}</td><td>${fmtCurta(d.validade)}</td>${cel(d.por[n1])}${cel(d.por[n2])}<td class="num">${d.diferenca != null && d.diferenca !== 0 ? fmtN(d.diferenca) : ''}</td><td><span class="badge n-${SIT[d.situacao][1]}">${SIT[d.situacao][0]}</span></td></tr>`).join('')}
     </tbody></table></div>` : '<div class="card muted">Nada para comparar com esses filtros.</div>'}`;
@@ -367,18 +378,17 @@ async function telaAnalista() {
     }
 
     corpo.innerHTML = `
-    <p class="muted small">Coloque a planilha da contagem (físico) e a do sistema (SAP MB52, Protheus ou outra). O sistema soma a quantidade por produto nas duas e mostra o que bateu e o que ficou pendente. As planilhas não saem deste computador.</p>
     <div class="card filtros"><div class="row">
       <div><label for="fx-data">Inventário: data</label><select id="fx-data">${datas.length ? datas.map(d => `<option value="${d}" ${d === rc.data ? 'selected' : ''}>${fmtBR(d)}</option>`).join('') : '<option value="">nenhuma contagem ainda</option>'}</select></div>
       <div><label for="fx-arm">Armazém</label><select id="fx-arm">${arms.map(a => `<option ${a === rc.arm ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
-    </div><p class="muted small" style="margin:6px 0 0">Usado na contagem do app e para mandar as pendências para a 2ª contagem.</p></div>
+    </div></div>
     <div class="fx-grid">
       <section class="card" id="fx-fis">
         <div class="row-tit"><h2 style="margin:0">1. Físico (contagem)</h2>
           <div class="seg" id="fx-fonte"><button type="button" data-f="planilha">Planilha</button><button type="button" data-f="app">Contagem do app</button></div></div>
         ${FX.fonte === 'app' ? `
           ${confsApp.length ? `<div class="row" style="margin-top:10px"><div><label for="fx-conf">Conferente</label><select id="fx-conf">${confsApp.map(c => `<option ${c === FX.conf ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>
-          <p class="muted small">${new Set(doInv.filter(r => r.conferente === FX.conf).map(r => r.material)).size} produtos na contagem de ${fmtBR(rc.data)} (${esc(rc.arm)}). Use um conferente só: os dois contam o armazém inteiro.</p>`
+          <p class="muted small">${new Set(doInv.filter(r => r.conferente === FX.conf).map(r => r.material)).size} produtos na contagem de ${fmtBR(rc.data)} (${esc(rc.arm)}).</p>`
           : `<p class="warn small" style="margin-top:10px">Nenhuma contagem do app em ${fmtBR(rc.data) || '—'} (${esc(rc.arm)}).</p>`}`
         : `<label for="fx-arq-fis" style="margin-top:10px">Planilha da contagem</label><input type="file" id="fx-arq-fis" accept=".xlsx,.xls,.csv,.txt">${ladoHtml('fis')}`}
       </section>
@@ -593,12 +603,11 @@ async function telaAnalista() {
       <div><label for="rc-arm">Armazém</label><select id="rc-arm">${arms.map(a => `<option ${a === rc.arm ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
     </div></div>
     ${rodada === 2 ? `<div class="card">
-      <h2 style="margin-top:0">Itens com erro no Físico × Sistema</h2>
-      <p class="muted small">Mande as pendências direto da aba <b>Físico × Sistema</b>, ou digite ou cole os códigos dos produtos que deram diferença (um ou vários, separados por espaço, vírgula ou linha). Cada validade contada na 1ª contagem vira uma linha para recontar.</p>
+      <h2 style="margin-top:0">Itens com erro</h2>
       <div class="row"><div style="flex:3 1 260px"><label for="rc-cods">Códigos dos produtos</label><textarea id="rc-cods" rows="2" placeholder="402670 401860"></textarea></div>
       <button class="pri" id="rc-add" style="flex:0 1 auto">Adicionar à 2ª contagem</button>
       ${nomes.length > 1 ? '<button id="rc-div" style="flex:0 1 auto">Trazer divergências do Conferente 1 × 2</button>' : ''}</div>
-    </div>` : `<p class="muted small">Aqui ficam só os itens que você mandou da 2ª contagem por ainda estarem com erro. Para mandar um item, use o botão <b>3ª contagem</b> na aba 2ª contagem.</p>`}
+    </div>` : ''}
     <div class="kpis"><div class="kpi"><b>${lst.length}</b><span>itens na ${rodada}ª contagem</span></div><div class="kpi"><b>${lst.filter(temQtd).length}</b><span>já recontados</span></div><div class="kpi"><b>${lst.filter(r => !temQtd(r)).length}</b><span>faltam recontar</span></div><div class="kpi${pendentes ? ' k-atencao' : ''}"><b>${pendentes}</b><span>prontos para corrigir</span></div></div>
     ${lst.length ? `<div class="scroll painel"><table class="rcont"><thead><tr><th>Produto</th><th>Descrição</th><th>Validade</th><th class="num">1ª contagem</th>${rodada === 3 ? '<th class="num">2ª contagem</th>' : ''}
       <th class="num">Palete</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total ${rodada}ª</th><th class="num">Dif. p/ 1ª</th><th>Situação</th><th></th></tr></thead><tbody>
@@ -612,10 +621,10 @@ async function telaAnalista() {
         <td class="nowrap">${rodada === 2 && !acha(3, r.material, r.validade) ? `<button class="mini" data-p3="${esc(r.id)}" title="Ainda com erro: recontar de novo">3ª contagem</button> ` : ''}<button class="mini" data-rm="${esc(r.id)}">Remover</button></td></tr>`; }).join('')}
     </tbody></table></div>
     ${rodada === 2 && lst.some(r => temQtd(r) && !acha(3, r.material, r.validade)) ? '<p class="small"><button class="mini" id="rc-p3-todos">Mandar para a 3ª contagem todos que não bateram com a 1ª</button></p>' : ''}`
-    : `<div class="card muted">${rodada === 2 ? 'Nenhum item na 2ª contagem. Adicione acima os códigos que deram erro no Físico × Sistema.' : 'Nenhum item na 3ª contagem.'}</div>`}
+    : `<div class="card muted">${rodada === 2 ? 'Nenhum item na 2ª contagem. Mande as pendências pela aba Físico × Sistema ou digite os códigos acima.' : 'Nenhum item na 3ª contagem. Mande pelo botão 3ª contagem na aba 2ª contagem.'}</div>`}
     <div class="card corrigir">
       <h2 style="margin-top:0">Corrigir a 1ª contagem</h2>
-      <p class="muted small">Para cada item recontado, a última recontagem (3ª, se tiver quantidade; senão a 2ª) substitui as linhas da 1ª contagem de ${fmtBR(rc.data)} (${esc(rc.arm)}), para cada conferente, no mesmo endereço da folha. As linhas antigas ficam no Histórico e podem ser restauradas. Depois baixa o Excel corrigido, com uma aba Recontagem.</p>
+      <p class="muted small">A última recontagem de cada item entra no lugar da 1ª contagem de ${fmtBR(rc.data)} (${esc(rc.arm)}) e o Excel corrigido é baixado.</p>
       ${faltam.size ? `<p class="warn small">${faltam.size === 1 ? '1 item ainda não foi recontado e fica' : faltam.size + ' itens ainda não foram recontados e ficam'} como na 1ª contagem.</p>` : ''}
       <button class="pri" id="rc-corrigir" ${prontos.size ? '' : 'disabled'}>${prontos.size && !pendentes ? 'Já corrigido: corrigir e exportar de novo' : `Corrigir e exportar Excel${prontos.size ? ` (${prontos.size} ${prontos.size === 1 ? 'item' : 'itens'})` : ''}`}</button>
     </div>`;

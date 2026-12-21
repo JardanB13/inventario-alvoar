@@ -151,3 +151,25 @@ def test_saude_responde_503_quando_o_banco_cai(cliente, monkeypatch):
     monkeypatch.setattr(banco, "engine", Quebrado())
     r = cliente.get("/saude")
     assert r.status_code == 503 and r.json()["ok"] is False
+
+
+def test_limpar_data(analista):
+    analista.post("/api/contagens", json=[
+        linha("lim-0000001"), linha("lim-0000002", armazem="SECO"),
+        linha("lim-0000003", inventario_data="2026-12-19")])
+    analista.post("/api/recontagens", json=[{"id": "rec-lim-0001", "inventario_data": "2026-12-18", "armazem": "FRIO",
+                                             "material": "400011", "rodada": 2, "qtd_caixas": 1}])
+    # só o FRIO de 18/12
+    assert analista.post("/api/contagens/limpar", json={"inventario_data": "2026-12-18", "armazem": "FRIO"}).json()["excluidos"] == 1
+    assert sorted(r["id"] for r in analista.get("/api/contagens").json()) == ["lim-0000002", "lim-0000003"]
+    assert analista.get("/api/recontagens").json() == []
+    assert {(s["data"], s["armazem"]) for s in analista.get("/api/inventarios").json()} == {("2026-12-18", "SECO"), ("2026-12-19", "FRIO")}
+    # a data inteira, todos os armazéns
+    assert analista.post("/api/contagens/limpar", json={"inventario_data": "2026-12-18"}).json()["excluidos"] == 1
+    assert [r["id"] for r in analista.get("/api/contagens").json()] == ["lim-0000003"]
+    # continua no banco (exclusão lógica)
+    assert len(analista.get("/api/contagens?incluir_excluidas=true").json()) == 3
+
+
+def test_limpar_exige_login(cliente):
+    assert cliente.post("/api/contagens/limpar", json={"inventario_data": "2026-12-18"}).status_code == 401
