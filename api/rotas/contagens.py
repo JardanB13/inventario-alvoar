@@ -10,7 +10,7 @@ from sqlalchemy import and_, select, update
 
 from .. import banco as b
 from ..config import MAX_LINHAS_ENVIO
-from ..esquemas import Contagem, ExclusaoConferente, LimparData
+from ..esquemas import Contagem, ExclusaoConferente
 from ..seguranca import exige_analista
 from .inventarios import garantir_sessoes
 
@@ -80,6 +80,10 @@ def receber_contagens(lista: list[Contagem]):
             # dois envios ao mesmo tempo com a mesma linha: o segundo é ignorado
             st = b.inserir(ct).values(inserir).on_conflict_do_nothing(index_elements=["id"]).returning(ct.c.id)
             novos = len(c.execute(st).all())
+            # contagem nova numa data que a analista tinha ocultado: o inventário volta a aparecer
+            ocultas = {x["inventario_id"] for x in inserir if sessoes[(x["inventario_data"], x["armazem"])].get("oculto")}
+            if novos and ocultas:
+                c.execute(update(b.inventarios).where(b.inventarios.c.id.in_(ocultas)).values(oculto=False))
     return {"recebidos": len(lista), "novos": novos, "corrigidos": corrigidos, "recusados": recusados}
 
 
@@ -104,7 +108,8 @@ def conferente_exclui(dados: ExclusaoConferente):
 
 
 @rota.get("/contagens", dependencies=[Depends(exige_analista)])
-def listar_contagens(data: Optional[date] = None, armazem: Optional[str] = None, incluir_excluidas: bool = False):
+def listar_contagens(data: Optional[date] = None, armazem: Optional[str] = None, incluir_excluidas: bool = False,
+                     incluir_ocultas: bool = False):
     q = select(ct).order_by(ct.c.enviado_em.desc())
     if data:
         q = q.where(ct.c.inventario_data == data)
@@ -113,7 +118,11 @@ def listar_contagens(data: Optional[date] = None, armazem: Optional[str] = None,
     if not incluir_excluidas:
         q = q.where(ct.c.excluido_em.is_(None))
     with b.engine.connect() as c:
-        return [b.para_json(l) for l in c.execute(q)]
+        linhas = c.execute(q).all()
+        # inventários que a analista ocultou (Limpar datas) não aparecem no painel
+        ocultos = set() if incluir_ocultas else {(r.data, r.armazem) for r in c.execute(
+            select(b.inventarios.c.data, b.inventarios.c.armazem).where(b.inventarios.c.oculto.is_(True)))}
+    return [b.para_json(l) for l in linhas if (l.inventario_data, l.armazem) not in ocultos]
 
 
 @rota.delete("/contagens/{id_}", dependencies=[Depends(exige_analista)])
@@ -137,33 +146,3 @@ def restaurar_contagem(id_: str):
         b.registrar(c, "analista", "restaurar", "contagem", id_)
     return {"restaurados": n}
 
-
-@rota.post("/contagens/limpar", dependencies=[Depends(exige_analista)])
-def limpar_data(dados: LimparData):
-    """Botão Limpar da Data: tira do painel todas as linhas da data (e a 2ª/3ª contagem dela).
-    Exclusão lógica, como as outras: as linhas continuam no banco com excluido_por = "limpeza"."""
-    agora = b.agora()
-    d = dados.inventario_data  # vazio = todas as datas
-    filtro = [ct.c.excluido_em.is_(None)] + ([ct.c.inventario_data == d] if d else [])
-    rc = b.recontagens
-    filtro_rc = [rc.c.excluido_em.is_(None)] + ([rc.c.inventario_data == d] if d else [])
-    if dados.armazem:
-        filtro.append(ct.c.armazem == dados.armazem)
-        filtro_rc.append(rc.c.armazem == dados.armazem)
-    with b.engine.begin() as c:
-        n = c.execute(update(ct).where(and_(*filtro)).values(excluido_em=agora, excluido_por="limpeza")).rowcount
-        c.execute(update(rc).where(and_(*filtro_rc)).values(excluido_em=agora))
-        # sessões que ficaram sem nenhuma linha saem da lista de inventários
-        inv = b.inventarios
-        q = select(inv.c.id, inv.c.data, inv.c.armazem)
-        if d:
-            q = q.where(inv.c.data == d)
-        if dados.armazem:
-            q = q.where(inv.c.armazem == dados.armazem)
-        for s in c.execute(q).all():
-            resta = c.execute(select(ct.c.id).where(and_(ct.c.inventario_data == s.data, ct.c.armazem == s.armazem,
-                                                       ct.c.excluido_em.is_(None))).limit(1)).first()
-            if resta is None:
-                c.execute(inv.delete().where(inv.c.id == s.id))
-        b.registrar(c, "analista", "limpar", "data", f"{d:%d/%m/%Y} {dados.armazem or 'todos'}" if d else f"todas as datas {dados.armazem or 'todos'}", linhas=n)
-    return {"excluidos": n}

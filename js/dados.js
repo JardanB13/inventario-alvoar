@@ -66,7 +66,7 @@ const DB = usaApi ? {
   // analista
   contagens: incluirExcluidas => api('/api/contagens' + (incluirExcluidas ? '?incluir_excluidas=true' : '')),
   excluir: id => api('/api/contagens/' + enc(id), { method: 'DELETE' }),
-  limparData: (data, arm) => api('/api/contagens/limpar', json('POST', { inventario_data: data || null, armazem: arm || null })),
+  ocultarDatas: (data, arm, oculto = true) => api('/api/inventarios/ocultar', json('POST', { inventario_data: data || null, armazem: arm || null, oculto })),
   restaurar: id => api('/api/contagens/' + enc(id) + '/restaurar', { method: 'POST' }),
   inventarios: () => api('/api/inventarios'),
   fecharInventario: (data, arm) => api(`/api/inventarios/${data}/${enc(arm)}/fechar`, { method: 'POST' }),
@@ -112,27 +112,27 @@ const DB = usaApi ? {
     demo.set('contagens', demo.get('contagens', []).map(r => { if (s.has(r.id) && r.conferente === conferente && !r.excluido_em) { n++; return { ...r, excluido_em: new Date().toISOString(), excluido_por: conferente }; } return r; }));
     return { excluidos: n, recusados: [] };
   },
-  async contagens(incluirExcluidas) { return demo.get('contagens', []).filter(r => incluirExcluidas || !r.excluido_em); },
+  async contagens(incluirExcluidas) { const s = demo.sessoes(); return demo.get('contagens', []).filter(r => (incluirExcluidas || !r.excluido_em) && !s[r.inventario_data + '|' + r.armazem]?.oculto); },
   async excluir(id) { demo.set('contagens', demo.get('contagens', []).map(r => r.id === id ? { ...r, excluido_em: new Date().toISOString(), excluido_por: 'analista' } : r)); demo.log('analista', 'excluir', 'contagem', id); },
-  async limparData(data, arm) {
-    let n = 0; const agora = new Date().toISOString(); const alvo = r => !r.excluido_em && (!data || r.inventario_data === data) && (!arm || r.armazem === arm);
-    demo.set('contagens', demo.get('contagens', []).map(r => alvo(r) ? (n++, { ...r, excluido_em: agora, excluido_por: 'limpeza' }) : r));
-    demo.set('recontagens', demo.get('recontagens', []).map(r => alvo(r) ? { ...r, excluido_em: agora } : r));
-    demo.log('analista', 'limpar', 'data', `${data ? fmtBR(data) : 'todas as datas'} ${arm || 'todos'}`); return { excluidos: n };
+  async ocultarDatas(data, arm, oculto = true) {
+    const s = demo.sessoes(); let n = 0;
+    new Set(demo.get('contagens', []).filter(r => !r.excluido_em && (!data || r.inventario_data === data) && (!arm || r.armazem === arm)).map(r => r.inventario_data + '|' + r.armazem))
+      .forEach(k => { s[k] = { ...(s[k] || { status: 'aberto' }), oculto }; n++; });
+    demo.set('inventarios', s); demo.log('analista', oculto ? 'ocultar' : 'mostrar', 'inventario', `${data ? fmtBR(data) : 'todas as datas'} ${arm || 'todos'}`); return { inventarios: n };
   },
   async restaurar(id) { demo.set('contagens', demo.get('contagens', []).map(r => r.id === id ? { ...r, excluido_em: null, excluido_por: null } : r)); },
   async inventarios() {
     const sess = demo.sessoes(), m = new Map();
     demo.get('contagens', []).filter(r => !r.excluido_em).forEach(r => {
       const k = r.inventario_data + '|' + r.armazem;
-      const s = m.get(k) || { id: k, data: r.inventario_data, armazem: r.armazem, status: sess[k]?.status || 'aberto', fechado_em: sess[k]?.fechado_em || null, conf: new Map() };
+      const s = m.get(k) || { id: k, data: r.inventario_data, armazem: r.armazem, status: sess[k]?.status || 'aberto', fechado_em: sess[k]?.fechado_em || null, oculto: !!sess[k]?.oculto, conf: new Map() };
       const c = s.conf.get(r.conferente) || { conferente: r.conferente, linhas: 0, ultimo_envio: null };
       c.linhas++; if (!c.ultimo_envio || r.enviado_em > c.ultimo_envio) c.ultimo_envio = r.enviado_em; s.conf.set(r.conferente, c); m.set(k, s);
     });
     return [...m.values()].map(({ conf, ...s }) => ({ ...s, conferentes: [...conf.values()] })).sort((a, b) => b.data.localeCompare(a.data) || a.armazem.localeCompare(b.armazem));
   },
-  async fecharInventario(data, arm) { const s = demo.sessoes(); s[data + '|' + arm] = { status: 'fechado', fechado_em: new Date().toISOString() }; demo.set('inventarios', s); demo.log('analista', 'fechar', 'inventario', data + ' ' + arm); },
-  async reabrirInventario(data, arm) { const s = demo.sessoes(); s[data + '|' + arm] = { status: 'aberto' }; demo.set('inventarios', s); demo.log('analista', 'reabrir', 'inventario', data + ' ' + arm); },
+  async fecharInventario(data, arm) { const s = demo.sessoes(); s[data + '|' + arm] = { ...s[data + '|' + arm], status: 'fechado', fechado_em: new Date().toISOString() }; demo.set('inventarios', s); demo.log('analista', 'fechar', 'inventario', data + ' ' + arm); },
+  async reabrirInventario(data, arm) { const s = demo.sessoes(); s[data + '|' + arm] = { ...s[data + '|' + arm], status: 'aberto' }; demo.set('inventarios', s); demo.log('analista', 'reabrir', 'inventario', data + ' ' + arm); },
   async conferentes() { return demo.get('conferentes', (CFG.CONFERENTES || []).map((nome, i) => ({ id: i + 1, nome, ativo: true, ordem: i + 1 }))); },
   async novoConferente(nome) { const l = await this.conferentes(); if (l.some(c => c.nome === nome)) throw new Error('Já existe um conferente com esse nome'); l.push({ id: Date.now(), nome, ativo: true, ordem: l.length + 1 }); demo.set('conferentes', l); },
   async alteraConferente(id, mud) { demo.set('conferentes', (await this.conferentes()).map(c => c.id === id ? { ...c, ...mud } : c)); },

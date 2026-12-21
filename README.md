@@ -11,7 +11,7 @@ Hoje dois conferentes contam os armazéns FRIO e SECO e anotam em folhas: págin
 | Quem | Onde | O que faz |
 |---|---|---|
 | Conferente | Celular, pelo navegador (`#conferente-1`; hoje só o Conferente 1 conta tudo) | Anotam o produto (código), a quantidade em **palete, caixas e unidades** (com o total em unidades na hora) e a validade (`24-1`), e tocam em Adicionar. O Nº da linha é automático. Duas abas: **Anotar** e **Enviar**. Em Enviar, um botão manda tudo para a analista (inclusive correções e exclusões de linhas já enviadas); sem internet, geram o arquivo da contagem. Funciona sem sinal. |
-| Analista de inventário | Computador (`#analista`) | Quatro abas: **1ª contagem** (visões Linhas e Por produto, com importar arquivo, e-mail, Excel e **Limpar** a data), **2ª contagem** e **3ª contagem** (recontagem só dos itens com erro no Físico × Sistema, com Corrigir e exportar) e **Físico × Sistema** (confronta a planilha da contagem com a do sistema e mostra as pendências), e o botão **Configurações** com Inventários (abrir/fechar cada data + armazém), Produtos, Conferentes, Regras e exportação e Histórico. Baixa o Excel e monta o e-mail. |
+| Analista de inventário | Computador (`#analista`) | Quatro abas: **1ª contagem** (visões Linhas e Por produto, com importar arquivo, e-mail, Excel e **Limpar datas**: tira do painel os inventários já feitos, sem apagar nada; voltam em Configurações > Inventários > Mostrar de novo), **2ª contagem** e **3ª contagem** (recontagem só dos itens com erro no Físico × Sistema, com Corrigir e exportar) e **Físico × Sistema** (confronta a planilha da contagem com a do sistema e mostra as pendências), e o botão **Configurações** com Inventários (abrir/fechar cada data + armazém), Produtos, Conferentes, Regras e exportação e Histórico. Baixa o Excel e monta o e-mail. |
 
 ### Regras principais
 
@@ -74,8 +74,8 @@ inv_config (regras, exportação) · inv_auditoria (histórico) · inv_schema_ve
 | `POST /api/contagens` | Conferentes (envio e correção) | Não |
 | `POST /api/contagens/excluir` | Conferente (apaga linhas que ele mesmo enviou) | Não |
 | `POST /api/login` | Analista | Senha `SENHA_ANALISTA` (limite de tentativas) |
-| `GET /api/contagens`, `DELETE /api/contagens/{id}`, `POST /api/contagens/{id}/restaurar`, `POST /api/contagens/limpar` | Analista | Token (12 h) |
-| `GET /api/inventarios`, `POST /api/inventarios/{data}/{armazem}/fechar` e `/reabrir` | Analista | Token |
+| `GET /api/contagens`, `DELETE /api/contagens/{id}`, `POST /api/contagens/{id}/restaurar` | Analista | Token (12 h) |
+| `GET /api/inventarios`, `POST /api/inventarios/{data}/{armazem}/fechar` e `/reabrir`, `POST /api/inventarios/ocultar` | Analista | Token |
 | `POST /api/produtos` | Analista | Token |
 | `GET/POST /api/recontagens`, `DELETE /api/recontagens/{id}`, `POST /api/recontagens/corrigir` | Analista (2ª e 3ª contagem) | Token |
 | `GET/POST/PATCH /api/conferentes`, `GET/PATCH /api/armazens` | Analista | Token |
@@ -118,8 +118,8 @@ Dockerfile, render.yaml       publicação da API no Render
 1. No Render, **New > Blueprint** com este repositório. O `render.yaml` já traz tudo.
 2. Variáveis: `DATABASE_URL` (connection string do Neon), `SENHA_ANALISTA`. O `SEGREDO_SESSAO` é gerado pelo Render.
 3. Ao iniciar, a API aplica as versões de estrutura que faltam (`inv_schema_versao`). Elas **só acrescentam** tabelas, colunas e valores iniciais: nenhuma linha existente é alterada ou apagada.
-   Para aplicar à mão, defina `MIGRACOES_AUTOMATICAS=0` no Render e rode `db/migracoes/002_estrutura.sql` e `db/migracoes/003_recontagens.sql` no SQL Editor do Neon.
-4. Confira em `https://<servico>.onrender.com/saude`: deve responder `"estrutura": 3`.
+   Para aplicar à mão, defina `MIGRACOES_AUTOMATICAS=0` no Render e rode `db/migracoes/002_estrutura.sql`, `003_recontagens.sql` e `004_ocultar.sql` no SQL Editor do Neon.
+4. Confira em `https://<servico>.onrender.com/saude`: deve responder `"estrutura": 4`.
 
 ### Site (GitHub Pages)
 

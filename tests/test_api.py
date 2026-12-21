@@ -3,7 +3,7 @@ from conftest import linha
 
 def test_saude_mostra_estrutura(cliente):
     r = cliente.get("/saude").json()
-    assert r["ok"] and r["estrutura"] == r["estrutura_esperada"] == 3
+    assert r["ok"] and r["estrutura"] == r["estrutura_esperada"] == 4
 
 
 def test_cadastros_iniciais(cliente):
@@ -130,8 +130,8 @@ def test_migracao_em_banco_antigo(tmp_path):
                        "qtd_caixas NUMERIC, qtd_unidades NUMERIC, validade DATE, obs TEXT, anotado_em DATETIME, enviado_em DATETIME NOT NULL)"))
         c.execute(text("INSERT INTO inv_contagens (id, inventario_data, conferente, armazem, material, item_novo, qtd_caixas, enviado_em) "
                        "VALUES ('antiga-0001', '2026-12-10', 'Conferente 1', 'FRIO', '400011', 0, 5, '2026-12-10 10:00:00')"))
-    assert migracoes.aplicar(eng) == 3
-    assert migracoes.aplicar(eng) == 3  # rodar de novo não faz nada
+    assert migracoes.aplicar(eng) == 4
+    assert migracoes.aplicar(eng) == 4  # rodar de novo não faz nada
     with eng.connect() as c:
         assert c.execute(text("SELECT qtd_caixas, excluido_em FROM inv_contagens")).one() == (5, None)
         assert c.execute(text("SELECT count(*) FROM inv_conferentes")).scalar() == 2
@@ -153,33 +153,32 @@ def test_saude_responde_503_quando_o_banco_cai(cliente, monkeypatch):
     assert r.status_code == 503 and r.json()["ok"] is False
 
 
-def test_limpar_data(analista):
-    analista.post("/api/contagens", json=[
-        linha("lim-0000001"), linha("lim-0000002", armazem="SECO"),
-        linha("lim-0000003", inventario_data="2026-12-19")])
-    analista.post("/api/recontagens", json=[{"id": "rec-lim-0001", "inventario_data": "2026-12-18", "armazem": "FRIO",
-                                             "material": "400011", "rodada": 2, "qtd_caixas": 1}])
-    # só o FRIO de 18/12
-    assert analista.post("/api/contagens/limpar", json={"inventario_data": "2026-12-18", "armazem": "FRIO"}).json()["excluidos"] == 1
-    assert sorted(r["id"] for r in analista.get("/api/contagens").json()) == ["lim-0000002", "lim-0000003"]
-    assert analista.get("/api/recontagens").json() == []
-    assert {(s["data"], s["armazem"]) for s in analista.get("/api/inventarios").json()} == {("2026-12-18", "SECO"), ("2026-12-19", "FRIO")}
-    # a data inteira, todos os armazéns
-    assert analista.post("/api/contagens/limpar", json={"inventario_data": "2026-12-18"}).json()["excluidos"] == 1
-    assert [r["id"] for r in analista.get("/api/contagens").json()] == ["lim-0000003"]
-    # continua no banco (exclusão lógica)
-    assert len(analista.get("/api/contagens?incluir_excluidas=true").json()) == 3
 
-
-def test_limpar_exige_login(cliente):
-    assert cliente.post("/api/contagens/limpar", json={"inventario_data": "2026-12-18"}).status_code == 401
-
-
-def test_limpar_todas_as_datas(analista):
-    analista.post("/api/contagens", json=[linha("tod-0000001"), linha("tod-0000002", inventario_data="2026-12-17"),
-                                          linha("tod-0000003", inventario_data="2026-12-17", armazem="SECO")])
-    assert analista.post("/api/contagens/limpar", json={"armazem": "FRIO"}).json()["excluidos"] == 2
-    assert [r["id"] for r in analista.get("/api/contagens").json()] == ["tod-0000003"]
-    assert analista.post("/api/contagens/limpar", json={}).json()["excluidos"] == 1
+def test_ocultar_data_nao_apaga_nada(analista):
+    analista.post("/api/contagens", json=[linha("ocu-0000001"), linha("ocu-0000002", armazem="SECO"),
+                                          linha("ocu-0000003", inventario_data="2026-12-19")])
+    # Limpar datas com uma data e um armazém: só esse some do painel
+    assert analista.post("/api/inventarios/ocultar", json={"inventario_data": "2026-12-18", "armazem": "FRIO"}).json()["inventarios"] == 1
+    assert sorted(r["id"] for r in analista.get("/api/contagens").json()) == ["ocu-0000002", "ocu-0000003"]
+    # Todas as datas: tudo some do painel
+    analista.post("/api/inventarios/ocultar", json={})
     assert analista.get("/api/contagens").json() == []
-    assert analista.get("/api/inventarios").json() == []
+    # mas nada foi apagado
+    assert len(analista.get("/api/contagens?incluir_ocultas=true").json()) == 3
+    sess = analista.get("/api/inventarios").json()
+    assert len(sess) == 3 and all(s["oculto"] for s in sess)
+    # mostrar de novo
+    analista.post("/api/inventarios/ocultar", json={"inventario_data": "2026-12-19", "oculto": False})
+    assert [r["id"] for r in analista.get("/api/contagens").json()] == ["ocu-0000003"]
+
+
+def test_contagem_nova_reexibe_a_data(analista):
+    analista.post("/api/contagens", json=[linha("ocu-0000001")])
+    analista.post("/api/inventarios/ocultar", json={"inventario_data": "2026-12-18"})
+    assert analista.get("/api/contagens").json() == []
+    analista.post("/api/contagens", json=[linha("ocu-0000009", numero=2)])
+    assert len(analista.get("/api/contagens").json()) == 2
+
+
+def test_ocultar_exige_login(cliente):
+    assert cliente.post("/api/inventarios/ocultar", json={}).status_code == 401
