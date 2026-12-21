@@ -78,7 +78,7 @@ button.wide{width:100%}button:disabled{opacity:.5;cursor:default}
 
 /* abas */
 .tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--line);margin:16px 0 4px;scrollbar-width:none}
-.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--muted);padding:10px 14px;white-space:nowrap}
+.tabs button{flex:0 0 auto;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--muted);padding:10px 14px;white-space:nowrap}
 .tabs button:hover{color:var(--ink);background:none}
 .tabs button[aria-selected=true]{border-bottom-color:var(--arm);color:var(--navy)}
 
