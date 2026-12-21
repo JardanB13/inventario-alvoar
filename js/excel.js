@@ -50,6 +50,39 @@ async function lerTabela(file) {
       .map(l => l.map(x => x instanceof Date ? isoSheet(x) : x));
   }
 }
+// Todas as abas de uma planilha (Físico × Sistema): [{ nome, linhas }]. Aceita .xlsx, .xls, .csv e .txt (SAP).
+async function lerPlanilhas(file) {
+  if (/\.(csv|txt)$/i.test(file.name)) {
+    const txt = (await file.text()).replace(/^\ufeff/, ''); const l0 = txt.split('\n').find(l => l.trim()) || '';
+    const sep = [';', '\t', ',', '|'].map(c => [c, l0.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
+    const linhas = txt.split(/\r?\n/).filter(l => l.trim()).map(l => { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map(x => x.trim()); });
+    return [{ nome: file.name, linhas }];
+  }
+  const buf = await file.arrayBuffer();
+  try {
+    await carregaExcel();
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
+    return wb.worksheets.map(ws => {
+      const out = [];
+      ws.eachRow({ includeEmpty: true }, (row, n) => {
+        const v = [];
+        row.eachCell({ includeEmpty: true }, (c, i) => {
+          let x = c.value;
+          if (x instanceof Date) x = isoUTC(x);
+          else if (x && typeof x === 'object') { x = x.result ?? x.text ?? x.richText?.map(t => t.text).join('') ?? ''; if (x instanceof Date) x = isoUTC(x); }
+          v[i - 1] = x;
+        });
+        out[n - 1] = v;
+      });
+      return { nome: ws.name, linhas: Array.from(out, l => l || []) };
+    }).filter(a => a.linhas.length);
+  } catch (e) {
+    await carregaSheetJS();
+    const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+    return wb.SheetNames.map(n => ({ nome: n, linhas: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null, blankrows: true })
+      .map(l => l.map(x => x instanceof Date ? isoSheet(x) : x)) })).filter(a => a.linhas.length);
+  }
+}
 const isoUTC = x => `${x.getUTCFullYear()}-${pad(x.getUTCMonth() + 1)}-${pad(x.getUTCDate())}`;
 // SheetJS devolve datas no fuso local; arredonda para o dia mais próximo para não perder um dia
 const isoSheet = x => { const d = new Date(x.getTime() + 12 * 3600e3); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -200,6 +233,30 @@ async function exportarExcel(lista, nome, recontagem) {
     cabXL(w4);
   }
 
+  baixar(new Blob([await wb.xlsx.writeBuffer()], { type: XL }), nome + '.xlsx');
+  toast('Planilha baixada');
+}
+
+// Excel do Físico × Sistema
+async function exportarConfronto(rows, nome, info) {
+  toast('Gerando planilha…');
+  try { await carregaExcel(); } catch (e) { return toast(e.message); }
+  const wb = new ExcelJS.Workbook(); wb.creator = 'Inventário Alvoar';
+  const ws = wb.addWorksheet('Físico x Sistema');
+  ws.columns = [{ header: 'Produto', key: 'mat', width: 12 }, { header: 'Descrição', key: 'desc', width: 44 },
+    { header: 'Físico', key: 'fis', width: 12, style: { numFmt: '#,##0.###' } }, { header: 'Sistema', key: 'sis', width: 12, style: { numFmt: '#,##0.###' } },
+    { header: 'Diferença (físico - sistema)', key: 'dif', width: 16, style: { numFmt: '#,##0.###;[Red]-#,##0.###' } }, { header: 'Diferença %', key: 'pct', width: 12, style: { numFmt: '0.0"%"' } },
+    { header: 'Situação', key: 'sit', width: 20 }];
+  const COR = { ok: 'FFD9F2E3', sobra: 'FFFFE8C2', falta: 'FFFFD6D3', so_fisico: 'FFFFE8C2', so_sistema: 'FFFFD6D3', conferir: 'FFE5E7EB' };
+  rows.forEach(r => {
+    const row = ws.addRow({ mat: isNaN(+r.material) ? r.material : +r.material, desc: r.descricao, fis: r.fisico, sis: r.sistema, dif: r.dif, pct: r.pct, sit: SIT_FXS[r.situacao][0] });
+    row.getCell('sit').fill = fillXL(COR[r.situacao]);
+  });
+  cabXL(ws);
+  const wi = wb.addWorksheet('Origem');
+  wi.columns = [{ header: 'Item', key: 'k', width: 22 }, { header: 'Valor', key: 'v', width: 60 }];
+  (info || []).forEach(([k, v]) => wi.addRow({ k, v }));
+  cabXL(wi);
   baixar(new Blob([await wb.xlsx.writeBuffer()], { type: XL }), nome + '.xlsx');
   toast('Planilha baixada');
 }

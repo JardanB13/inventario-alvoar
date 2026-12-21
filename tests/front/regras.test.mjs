@@ -50,3 +50,37 @@ test('divergências entre conferentes', () => {
   ], ['C1', 'C2'], new Map([['1', { un_por_caixa: 12 }]]))`);
   assert.deepEqual(JSON.parse(JSON.stringify(r.map(d => [d.material, d.situacao, d.diferenca]))), [['1', 'diferente', 12], ['3', 'falta', null], ['2', 'igual', 0]]);
 });
+
+test('Físico × Sistema: códigos e números das planilhas', () => {
+  assert.equal(js("normCodigo('000000000000402670')"), '402670');
+  assert.equal(js("normCodigo(' 402670.0 ')"), '402670');
+  assert.equal(js("normCodigo('ABC-01')"), 'ABC-01');
+  assert.equal(js("numBR('1.234,5')"), 1234.5);
+  assert.equal(js("numBR('1.234')"), 1234);
+  assert.equal(js("numBR('12,5')"), 12.5);
+  assert.equal(js("numBR('12-')"), -12);
+  assert.equal(js("numBR(7)"), 7);
+  assert.equal(js("numBR('?')"), null);
+});
+
+test('Físico × Sistema: acha o cabeçalho do MB52 e do Painel de Controle', () => {
+  const mb52 = js(`detectarCabecalho([['Lista de estoque'], [], ['Material', 'Texto breve material', 'Centro', 'Depósito', 'Utilização livre']])`);
+  assert.equal(mb52.linha, 2);
+  assert.equal(mb52.cols.codigo, 0); assert.equal(mb52.cols.qtd, 4); assert.equal(mb52.cols.desc, 1); assert.equal(mb52.cols.filtro, 3);
+  const painel = js(`detectarCabecalho([['Alvoar'], ['PAG', 'Nº', 'PRODUTO', 'DESCRIÇÃO', 'PALETE', 'CAIXAS', 'UNID.', 'TOTAL', 'DATA']])`);
+  assert.equal(painel.cols.codigo, 2); assert.equal(painel.cols.qtd, 7);
+  const conf = js(`detectarCabecalho([['Pág', 'Nº', 'Código', 'Descrição', 'Palete', 'Caixas', 'Unid.', 'Validade']])`);
+  assert.equal(conf.cols.qtd, 'pcu');
+});
+
+test('Físico × Sistema: soma por material e classifica', () => {
+  const r = JSON.parse(js(`(() => {
+    const prods = new Map([['1', { un_por_caixa: 10 }]]);
+    const fis = agregarPlanilha([['Material', 'Total'], ['1', 30], ['1', '5'], ['2', 8], ['4', 3], ['', 99]], { linha: 0, codigo: 0, qtd: 1, desc: -1, filtroCol: -1 }, prods);
+    const sis = agregarPlanilha([['Material', 'Utilização livre', 'Depósito'], ['0001', '35', 'PACB'], ['2', '10', 'PACB'], ['3', '4', 'PACB'], ['2', '50', 'OUTRO']],
+      { linha: 0, codigo: 0, qtd: 1, desc: -1, filtroCol: 2, filtroVal: 'PACB' }, prods);
+    return JSON.stringify(confrontar(fis, sis, prods).map(x => [x.material, x.fisico, x.sistema, x.dif, x.situacao]));
+  })()`));
+  // pendências primeiro, da maior diferença para a menor
+  assert.deepEqual(r, [['3', null, 4, -4, 'so_sistema'], ['4', 3, null, 3, 'so_fisico'], ['2', 8, 10, -2, 'falta'], ['1', 35, 35, 0, 'ok']]);
+});

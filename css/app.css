@@ -198,3 +198,12 @@ details.card.mais[open]>summary{margin-bottom:8px}
 .rcont button.mini{border-color:var(--line-2);color:var(--ink)}
 .corrigir{border-color:var(--brand)}
 .rcont td:nth-child(2){min-width:220px}
+
+/* Físico × Sistema */
+.fx-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));margin-bottom:12px}
+.fx-grid .card{margin:0}
+.fx-grid .row-tit{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.fx-grid .seg{flex:0 1 auto}
+.fx-cols{gap:10px}.fx-cols>div{flex:1 1 160px}.fx-cols select,.fx-cols input{min-height:40px;padding:6px 10px;font-size:14px}
+.fxs td.neg{color:#FF7B72;font-weight:700}.fxs td.pos{color:#F2B160;font-weight:700}
+.fxs input[type=checkbox],#fx-todos{width:18px;height:18px;min-height:0}

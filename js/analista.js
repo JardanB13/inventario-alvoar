@@ -6,14 +6,14 @@ async function telaAnalista() {
   document.body.dataset.arm = '';
   const s = await DB.sessao();
   if (!s) return telaLogin();
-  // aba: contagens | rc2 | rc3 | inv | cad · vis (dentro de Contagens): linhas | produto | div · cad: prod | conf | regras | hist
+  // aba: contagens | fxs | rc2 | rc3 | inv | cad · vis (dentro de Contagens): linhas | produto | div · cad: prod | conf | regras | hist
   const f = Object.assign({ data: '', armazem: '', conferente: '', nivel: '', busca: '', aba: 'contagens', vis: 'linhas', cad: 'prod', ordem: 'endereco' }, LS.get('inv.filtros', {}));
   // abas da versão anterior (painel, cons, div, importar, prod, cfg) caem no lugar novo
   const ANTIGA = { painel: ['contagens', 'linhas'], cons: ['contagens', 'produto'], div: ['contagens', 'div'], importar: ['contagens', 'linhas'] };
   if (ANTIGA[f.aba]) [f.aba, f.vis] = ANTIGA[f.aba];
   if (f.aba === 'prod') { f.aba = 'cad'; f.cad = 'prod'; }
   if (f.aba === 'cfg') { f.aba = 'cad'; f.cad = 'regras'; }
-  if (!['contagens', 'rc2', 'rc3', 'inv', 'cad'].includes(f.aba)) f.aba = 'contagens';
+  if (!['contagens', 'fxs', 'rc2', 'rc3', 'inv', 'cad'].includes(f.aba)) f.aba = 'contagens';
   if (!['linhas', 'produto', 'div'].includes(f.vis)) f.vis = 'linhas';
   if (!['prod', 'conf', 'regras', 'hist'].includes(f.cad)) f.cad = 'prod';
   const guardaFiltros = () => LS.set('inv.filtros', f);
@@ -26,6 +26,7 @@ async function telaAnalista() {
   </div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-aba="contagens">Contagens</button>
+    <button role="tab" data-aba="fxs">Físico × Sistema</button>
     <button role="tab" data-aba="rc2">2ª contagem</button>
     <button role="tab" data-aba="rc3">3ª contagem</button>
     <button role="tab" data-aba="inv">Inventários</button>
@@ -127,6 +128,7 @@ async function telaAnalista() {
     if (!emContagens) {
       const corpo = $('#a-corpo');
       if (f.aba === 'inv') return abaInventarios(corpo);
+      if (f.aba === 'fxs') return abaFisicoSistema(corpo);
       if (f.aba === 'rc2' || f.aba === 'rc3') return abaRecontagem(corpo, f.aba === 'rc3' ? 3 : 2);
       if (f.cad === 'prod') return abaProdutos(corpo);
       return abaConfig(corpo, f.cad);
@@ -326,6 +328,204 @@ async function telaAnalista() {
     </tbody></table></div>` : '<div class="card muted">Nada para comparar com esses filtros.</div>'}`;
   }
 
+  /* ---- Físico × Sistema: confronta a planilha da contagem com a do sistema ---- */
+  // As planilhas ficam só neste navegador (não vão para o servidor). O resultado fica guardado
+  // para não sumir ao trocar de aba; as pendências podem ir direto para a 2ª contagem.
+  const FX = { fis: null, sis: null, fonte: LS.get('inv.fxs.fonte', 'planilha'), conf: '', sit: 'pend', busca: '', sel: new Set(), res: LS.get('inv.fxs', null) };
+  function abaFisicoSistema(corpo) {
+    const datas = [...new Set(dados.map(r => r.inventario_data))].sort().reverse();
+    const arms = listaArmazens();
+    const rc = Object.assign({ data: '', arm: '' }, LS.get('inv.rc', {}));
+    if (!datas.includes(rc.data)) rc.data = f.data && datas.includes(f.data) ? f.data : datas[0] || '';
+    if (!arms.includes(rc.arm)) rc.arm = f.armazem && arms.includes(f.armazem) ? f.armazem : arms[0] || '';
+    LS.set('inv.rc', rc);
+    const doInv = dados.filter(r => r.inventario_data === rc.data && r.armazem === rc.arm);
+    const confsApp = listaConferentes().filter(n => doInv.some(r => r.conferente === n));
+    if (!confsApp.includes(FX.conf)) FX.conf = confsApp[0] || '';
+    const letra = i => { let t = '', n = i + 1; while (n) { t = String.fromCharCode(65 + (n - 1) % 26) + t; n = Math.floor((n - 1) / 26); } return t; };
+
+    function ladoHtml(lado) {
+      const a = FX[lado];
+      if (!a) return '';
+      const linhas = a.abas[a.aba].linhas, cab = linhas[a.linha] || [];
+      const ncol = Math.max(cab.length, ...linhas.slice(a.linha + 1, a.linha + 30).map(l => (l || []).length), 1);
+      const nomeCol = i => `${letra(i)}${cab[i] != null && String(cab[i]).trim() ? ' · ' + esc(String(cab[i]).trim().slice(0, 30)) : ''}`;
+      const opts = (sel, vazio) => (vazio ? `<option value="-1">${vazio}</option>` : '') + Array.from({ length: ncol }, (_, i) => `<option value="${i}" ${String(sel) === String(i) ? 'selected' : ''}>${nomeCol(i)}</option>`).join('');
+      const temPcu = [a.pal, a.cx, a.un].some(x => x >= 0);
+      const valores = a.filtroCol >= 0 ? [...new Set(linhas.slice(a.linha + 1).map(l => String((l || [])[a.filtroCol] ?? '').trim()).filter(Boolean))].sort().slice(0, 300) : [];
+      const dadosLinhas = linhas.slice(a.linha + 1).filter(l => l && normCodigo(l[a.codigo])).length;
+      return `<p class="small"><b>${esc(a.nome)}</b> · ${dadosLinhas} linhas com código</p>${a.avisoFiltro && a.filtroVal ? `<p class="muted small">${esc(a.avisoFiltro)}</p>` : ''}
+        <div class="row fx-cols">
+          ${a.abas.length > 1 ? `<div><label>Aba</label><select data-c="aba">${a.abas.map((x, i) => `<option value="${i}" ${i === a.aba ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></div>` : ''}
+          <div><label>Linha do cabeçalho</label><input data-c="linha" inputmode="numeric" value="${a.linha + 1}"></div>
+          <div><label>Código do produto</label><select data-c="codigo">${opts(a.codigo, '(escolha)')}</select></div>
+          <div><label>Quantidade</label><select data-c="qtd">${temPcu ? `<option value="pcu" ${a.qtd === 'pcu' ? 'selected' : ''}>Palete + Caixas + Unid. (pelo cadastro)</option>` : ''}${opts(a.qtd, '(escolha)')}</select></div>
+          <div><label>Descrição <span style="font-weight:400">(opcional)</span></label><select data-c="desc">${opts(a.desc, '(nenhuma)')}</select></div>
+          <div><label>Filtrar por <span style="font-weight:400">(opcional)</span></label><select data-c="filtroCol">${opts(a.filtroCol, '(sem filtro)')}</select></div>
+          ${a.filtroCol >= 0 ? `<div><label>Só o valor</label><select data-c="filtroVal"><option value="">(todos)</option>${valores.map(v => `<option ${v === a.filtroVal ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>` : ''}
+        </div>`;
+    }
+
+    corpo.innerHTML = `
+    <p class="muted small">Coloque a planilha da contagem (físico) e a do sistema (SAP MB52, Protheus ou outra). O sistema soma a quantidade por produto nas duas e mostra o que bateu e o que ficou pendente. As planilhas não saem deste computador.</p>
+    <div class="card filtros"><div class="row">
+      <div><label for="fx-data">Inventário: data</label><select id="fx-data">${datas.length ? datas.map(d => `<option value="${d}" ${d === rc.data ? 'selected' : ''}>${fmtBR(d)}</option>`).join('') : '<option value="">nenhuma contagem ainda</option>'}</select></div>
+      <div><label for="fx-arm">Armazém</label><select id="fx-arm">${arms.map(a => `<option ${a === rc.arm ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
+    </div><p class="muted small" style="margin:6px 0 0">Usado na contagem do app e para mandar as pendências para a 2ª contagem.</p></div>
+    <div class="fx-grid">
+      <section class="card" id="fx-fis">
+        <div class="row-tit"><h2 style="margin:0">1. Físico (contagem)</h2>
+          <div class="seg" id="fx-fonte"><button type="button" data-f="planilha">Planilha</button><button type="button" data-f="app">Contagem do app</button></div></div>
+        ${FX.fonte === 'app' ? `
+          ${confsApp.length ? `<div class="row" style="margin-top:10px"><div><label for="fx-conf">Conferente</label><select id="fx-conf">${confsApp.map(c => `<option ${c === FX.conf ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>
+          <p class="muted small">${new Set(doInv.filter(r => r.conferente === FX.conf).map(r => r.material)).size} produtos na contagem de ${fmtBR(rc.data)} (${esc(rc.arm)}). Use um conferente só: os dois contam o armazém inteiro.</p>`
+          : `<p class="warn small" style="margin-top:10px">Nenhuma contagem do app em ${fmtBR(rc.data) || '—'} (${esc(rc.arm)}).</p>`}`
+        : `<label for="fx-arq-fis" style="margin-top:10px">Planilha da contagem</label><input type="file" id="fx-arq-fis" accept=".xlsx,.xls,.csv,.txt">${ladoHtml('fis')}`}
+      </section>
+      <section class="card" id="fx-sis">
+        <h2 style="margin:0">2. Sistema</h2>
+        <label for="fx-arq-sis" style="margin-top:10px">Planilha do sistema</label><input type="file" id="fx-arq-sis" accept=".xlsx,.xls,.csv,.txt">${ladoHtml('sis')}
+      </section>
+    </div>
+    <button class="pri grande" id="fx-ok">Confrontar físico × sistema</button>
+    <div id="fx-res"></div>`;
+
+    app.querySelectorAll('#fx-fonte button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.f === FX.fonte); b.onclick = () => { FX.fonte = b.dataset.f; LS.set('inv.fxs.fonte', FX.fonte); abaFisicoSistema(corpo); }; });
+    $('#fx-data').onchange = () => { rc.data = $('#fx-data').value; LS.set('inv.rc', rc); abaFisicoSistema(corpo); };
+    $('#fx-arm').onchange = () => { rc.arm = $('#fx-arm').value; LS.set('inv.rc', rc); abaFisicoSistema(corpo); };
+    if ($('#fx-conf')) $('#fx-conf').onchange = () => { FX.conf = $('#fx-conf').value; abaFisicoSistema(corpo); };
+    const detecta = a => {
+      const linhas = a.abas[a.aba].linhas, d = detectarCabecalho(linhas);
+      Object.assign(a, { linha: d.linha, ...d.cols, filtroCol: -1, filtroVal: '' });
+      if (d.cols.filtro < 0) return;
+      // já deixa filtrado: um conferente só (os dois contam o armazém inteiro) ou o depósito do armazém
+      const nomeCol = normTxt((linhas[d.linha] || [])[d.cols.filtro]);
+      const vals = [...new Set(linhas.slice(d.linha + 1).filter(l => l && normCodigo(l[d.cols.codigo])).map(l => String(l[d.cols.filtro] ?? '').trim()).filter(Boolean))].sort();
+      const dep = (cfgAnalista()['dep' + rc.arm] || '').toUpperCase();
+      let v = '';
+      if (['equipe', 'conferente'].includes(nomeCol) && vals.length > 1) v = vals[0];
+      else if (['deposito', 'dep', 'armazem'].includes(nomeCol) && vals.length > 1) v = vals.find(x => x.toUpperCase() === dep || x.toUpperCase() === rc.arm) || '';
+      if (v) { a.filtroCol = d.cols.filtro; a.filtroVal = v; a.avisoFiltro = `Filtrado em ${v}: a planilha tem ${vals.length} valores na coluna ${(linhas[d.linha] || [])[d.cols.filtro]}. Troque se precisar.`; }
+    };
+    ['fis', 'sis'].forEach(lado => {
+      const inp = $(`#fx-arq-${lado}`); if (!inp) return;
+      inp.onchange = async () => {
+        const file = inp.files[0]; if (!file) return;
+        toast('Lendo ' + file.name + '…');
+        try {
+          const abas = await lerPlanilhas(file);
+          if (!abas.length) throw new Error('a planilha está vazia');
+          // começa pela aba que tiver o cabeçalho mais completo
+          // aba com coluna de conferente/equipe vem antes: dá para separar os dois conferentes
+          const pontos = abas.map(x => { const r = detectarCabecalho(x.linhas), d = r.cols, fc = normTxt((x.linhas[r.linha] || [])[d.filtro]);
+            return (d.codigo >= 0) * 3 + (d.qtd !== -1) * 3 + (d.desc >= 0) + (d.filtro >= 0) + ['equipe', 'conferente'].includes(fc) * 3; });
+          const a = { nome: file.name, abas, aba: pontos.indexOf(Math.max(...pontos)) };
+          detecta(a); FX[lado] = a;
+          if (a.codigo < 0 || a.qtd === -1) toast('Não achei sozinho as colunas de código e quantidade: escolha abaixo', 5000); else toast('Planilha lida: confira as colunas');
+        } catch (e) { console.error(e); toast('Não foi possível ler: ' + e.message, 5000); }
+        abaFisicoSistema(corpo);
+      };
+      app.querySelectorAll(`#fx-${lado} [data-c]`).forEach(el => el.onchange = () => {
+        const a = FX[lado], k = el.dataset.c, v = el.value;
+        if (k === 'aba') { a.aba = Number(v); detecta(a); }
+        else if (k === 'linha') { a.linha = Math.max(0, (Number(v) || 1) - 1); }
+        else if (k === 'filtroVal') a.filtroVal = v;
+        else if (k === 'qtd') a.qtd = v === 'pcu' ? 'pcu' : Number(v);
+        else { a[k] = Number(v); if (k === 'filtroCol') { a.filtroVal = ''; a.avisoFiltro = ''; } }
+        abaFisicoSistema(corpo);
+      });
+    });
+
+    $('#fx-ok').onclick = () => {
+      const s2 = FX.sis;
+      if (!s2) return toast('Coloque a planilha do sistema');
+      if (s2.codigo < 0 || s2.qtd === -1) return toast('Escolha as colunas de código e quantidade da planilha do sistema');
+      let fis, fisNome;
+      if (FX.fonte === 'app') {
+        const linhas = doInv.filter(r => r.conferente === FX.conf);
+        if (!linhas.length) return toast('Não há contagem do app nessa data, armazém e conferente');
+        fis = new Map();
+        linhas.forEach(r => { const g = fis.get(String(r.material)) || { qtd: 0, desc: r.descricao, linhas: 0, semQtd: 0 }; if (r.total == null) g.semQtd++; else g.qtd += r.total; g.linhas++; fis.set(String(r.material), g); });
+        fisNome = `Contagem do app · ${FX.conf} · ${fmtBR(rc.data)} ${rc.arm}`;
+      } else {
+        const a = FX.fis;
+        if (!a) return toast('Coloque a planilha da contagem (ou use a contagem do app)');
+        if (a.codigo < 0 || a.qtd === -1) return toast('Escolha as colunas de código e quantidade da planilha da contagem');
+        fis = agregarPlanilha(a.abas[a.aba].linhas, a, PRODUTOS);
+        fisNome = a.nome + (a.abas.length > 1 ? ` (aba ${a.abas[a.aba].nome})` : '') + (a.filtroVal ? ` · só ${a.filtroVal}` : '');
+      }
+      const sis = agregarPlanilha(s2.abas[s2.aba].linhas, s2, PRODUTOS);
+      if (!fis.size) return toast('Nenhum produto encontrado na planilha da contagem');
+      if (!sis.size) return toast('Nenhum produto encontrado na planilha do sistema');
+      FX.res = { rows: confrontar(fis, sis, PRODUTOS), quando: new Date().toISOString(), fisNome,
+        sisNome: s2.nome + (s2.abas.length > 1 ? ` (aba ${s2.abas[s2.aba].nome})` : '') + (s2.filtroVal ? ` · só ${s2.filtroVal}` : ''), data: rc.data, arm: rc.arm };
+      FX.sel = new Set(); FX.sit = 'pend';
+      LS.set('inv.fxs', FX.res);
+      resultado();
+      $('#fx-res').scrollIntoView({ behavior: 'smooth' });
+    };
+
+    function resultado() {
+      const box = $('#fx-res'); const R = FX.res;
+      if (!R) { box.innerHTML = ''; return; }
+      const todos = R.rows, pend = todos.filter(r => r.situacao !== 'ok');
+      const q = FX.busca.trim().toLowerCase();
+      const vis = (FX.sit === 'pend' ? pend : todos).filter(r => !q || String(r.material).includes(q) || r.descricao.toLowerCase().includes(q));
+      const cnt = k => todos.filter(r => r.situacao === k);
+      const soma = l => fmtN(Math.round(l.reduce((s, r) => s + r.dif, 0) * 1000) / 1000);
+      const LIM = 800, mostra = vis.slice(0, LIM);
+      FX.sel.forEach(m => { if (!pend.some(r => r.material === m)) FX.sel.delete(m); });
+      const kpi = (v, t, n) => `<div class="kpi"><b class="${n ? 'n-txt-' + n : ''}">${v}</b><span>${t}</span></div>`;
+      box.innerHTML = `
+      <div class="row-tit" style="margin-top:20px"><h2 style="margin:0">Resultado</h2><span class="muted small">${fmtHora(R.quando)} · Físico: ${esc(R.fisNome)} · Sistema: ${esc(R.sisNome)}</span></div>
+      <div class="kpis">${kpi(todos.length, 'produtos comparados')}${kpi(cnt('ok').length, 'bateram')}${kpi(pend.length, 'pendências', pend.length ? 'critico' : '')}
+        ${kpi(cnt('falta').length + cnt('so_sistema').length, `faltas (${soma([...cnt('falta'), ...cnt('so_sistema')])} un)`)}${kpi(cnt('sobra').length + cnt('so_fisico').length, `sobras (+${soma([...cnt('sobra'), ...cnt('so_fisico')])} un)`)}
+        ${cnt('conferir').length ? kpi(cnt('conferir').length, 'sem total no físico') : ''}</div>
+      ${cnt('conferir').length ? '<p class="warn small">Alguns produtos do físico não têm un/caixa ou un/palete no cadastro, então o total não fecha. Complete em Cadastros > Produtos e confronte de novo.</p>' : ''}
+      <div class="barra">
+        <div class="seg vis" id="fx-sit"><button type="button" data-s="pend">Pendências (${pend.length})</button><button type="button" data-s="todos">Todos (${todos.length})</button></div>
+        <div style="flex:1 1 200px;max-width:320px"><input id="fx-busca" type="search" placeholder="Buscar produto" value="${esc(FX.busca)}"></div>
+        <div class="acoes-top">
+          <button id="fx-rc2" class="pri" ${FX.sel.size ? '' : 'disabled'}>Mandar para a 2ª contagem${FX.sel.size ? ` (${FX.sel.size})` : ''}</button>
+          <button id="fx-xlsx">Baixar Excel</button>
+        </div>
+      </div>
+      ${vis.length ? `<div class="scroll painel"><table class="fxs"><thead><tr><th><input type="checkbox" id="fx-todos" aria-label="Selecionar todas as pendências" ${mostra.some(r => r.situacao !== 'ok') && mostra.filter(r => r.situacao !== 'ok').every(r => FX.sel.has(r.material)) ? 'checked' : ''}></th>
+        <th>Produto</th><th>Descrição</th><th class="num">Físico</th><th class="num">Sistema</th><th class="num">Diferença</th><th class="num">Dif. %</th><th>Situação</th></tr></thead><tbody>
+        ${mostra.map(r => `<tr><td>${r.situacao !== 'ok' ? `<input type="checkbox" data-m="${esc(r.material)}" ${FX.sel.has(r.material) ? 'checked' : ''} aria-label="Selecionar ${esc(r.material)}">` : ''}</td>
+          <td class="prod">${esc(r.material)}</td><td>${esc(r.descricao)}</td>
+          <td class="num q">${r.fisico != null ? fmtN(r.fisico) : '<span class="muted">—</span>'}</td><td class="num q">${r.sistema != null ? fmtN(r.sistema) : '<span class="muted">—</span>'}</td>
+          <td class="num ${r.dif < 0 ? 'neg' : r.dif > 0 ? 'pos' : ''}">${r.dif ? (r.dif > 0 ? '+' : '') + fmtN(r.dif) : '0'}</td><td class="num small">${r.pct != null && r.dif ? (r.pct > 0 ? '+' : '') + r.pct.toFixed(1).replace('.', ',') + '%' : ''}</td>
+          <td><span class="badge n-${SIT_FXS[r.situacao][1]}">${SIT_FXS[r.situacao][0]}</span></td></tr>`).join('')}
+      </tbody></table></div>${vis.length > LIM ? `<p class="muted small">Mostrando ${LIM} de ${vis.length}. Use a busca ou baixe o Excel.</p>` : ''}`
+      : `<div class="card muted">${FX.sit === 'pend' && !q ? 'Nenhuma pendência: o físico bateu com o sistema.' : 'Nada com esse filtro.'}</div>`}`;
+      box.querySelectorAll('#fx-sit button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.s === FX.sit); b.onclick = () => { FX.sit = b.dataset.s; resultado(); }; });
+      const busca = $('#fx-busca'); busca.oninput = () => { FX.busca = busca.value; const p0 = busca.selectionStart; resultado(); const nb = $('#fx-busca'); nb.focus(); nb.setSelectionRange(p0, p0); };
+      box.querySelectorAll('[data-m]').forEach(c => c.onchange = () => { c.checked ? FX.sel.add(c.dataset.m) : FX.sel.delete(c.dataset.m); resultado(); });
+      if ($('#fx-todos')) $('#fx-todos').onchange = e => { mostra.filter(r => r.situacao !== 'ok').forEach(r => e.target.checked ? FX.sel.add(r.material) : FX.sel.delete(r.material)); resultado(); };
+      $('#fx-xlsx').onclick = () => exportarConfronto(todos, `Fisico x Sistema ${R.data ? fmtBR(R.data).replace(/\//g, '-') + ' ' + R.arm : ''}`.trim(),
+        [['Físico', R.fisNome], ['Sistema', R.sisNome], ['Confrontado em', fmtHora(R.quando)], ['Produtos comparados', todos.length], ['Pendências', pend.length]]);
+      $('#fx-rc2').onclick = async () => {
+        if (!rc.data) return toast('Escolha a data do inventário');
+        const b = $('#fx-rc2'); b.disabled = true; b.textContent = 'Mandando…';
+        try {
+          const ja = await DB.recontagens(rc.data, rc.arm);
+          const tem = (m, v) => ja.some(x => x.rodada === 2 && x.material === m && (x.validade || null) === (v || null));
+          // uma linha por validade contada no app; sem contagem no app, uma linha sem validade
+          const novos = [...FX.sel].flatMap(m => {
+            const vals = [...new Set(doInv.filter(r => String(r.material) === m).map(r => r.validade || null))];
+            return (vals.length ? vals : [null]).filter(v => !tem(m, v)).map(v => ({ id: uid(), inventario_data: rc.data, armazem: rc.arm, material: m, validade: v, rodada: 2,
+              descricao: PRODUTOS.get(m)?.descricao || R.rows.find(r => r.material === m)?.descricao || null, qtd_paletes: null, qtd_caixas: null, qtd_unidades: null, obs: null }));
+          });
+          if (novos.length) await DB.salvarRecontagens(novos);
+          toast(novos.length ? `${novos.length} ${novos.length === 1 ? 'item foi' : 'itens foram'} para a 2ª contagem de ${fmtBR(rc.data)} (${rc.arm})` : 'Esses itens já estavam na 2ª contagem', 5000);
+          FX.sel = new Set(); f.aba = 'rc2'; guardaFiltros(); desenhar();
+        } catch (e) { toast('Não foi possível mandar: ' + e.message, 5000); b.disabled = false; b.textContent = 'Tentar de novo'; }
+      };
+    }
+    resultado();
+  }
+
   /* ---- 2ª e 3ª contagem: recontagem só dos itens que deram erro no Físico × Sistema ---- */
   // A analista põe na 2ª contagem os produtos com erro, digita o que foi recontado e, se ainda
   // houver erro, manda o item para a 3ª. "Corrigir" troca as linhas da 1ª contagem pela última
@@ -394,7 +594,7 @@ async function telaAnalista() {
     </div></div>
     ${rodada === 2 ? `<div class="card">
       <h2 style="margin-top:0">Itens com erro no Físico × Sistema</h2>
-      <p class="muted small">Digite ou cole os códigos dos produtos que deram diferença (um ou vários, separados por espaço, vírgula ou linha). Cada validade contada na 1ª contagem vira uma linha para recontar.</p>
+      <p class="muted small">Mande as pendências direto da aba <b>Físico × Sistema</b>, ou digite ou cole os códigos dos produtos que deram diferença (um ou vários, separados por espaço, vírgula ou linha). Cada validade contada na 1ª contagem vira uma linha para recontar.</p>
       <div class="row"><div style="flex:3 1 260px"><label for="rc-cods">Códigos dos produtos</label><textarea id="rc-cods" rows="2" placeholder="402670 401860"></textarea></div>
       <button class="pri" id="rc-add" style="flex:0 1 auto">Adicionar à 2ª contagem</button>
       ${nomes.length > 1 ? '<button id="rc-div" style="flex:0 1 auto">Trazer divergências do Conferente 1 × 2</button>' : ''}</div>
