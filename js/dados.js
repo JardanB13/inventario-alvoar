@@ -66,7 +66,7 @@ const DB = usaApi ? {
   // analista
   contagens: incluirExcluidas => api('/api/contagens' + (incluirExcluidas ? '?incluir_excluidas=true' : '')),
   excluir: id => api('/api/contagens/' + enc(id), { method: 'DELETE' }),
-  limparData: (data, arm) => api('/api/contagens/limpar', json('POST', { inventario_data: data, armazem: arm || null })),
+  limparData: (data, arm) => api('/api/contagens/limpar', json('POST', { inventario_data: data || null, armazem: arm || null })),
   restaurar: id => api('/api/contagens/' + enc(id) + '/restaurar', { method: 'POST' }),
   inventarios: () => api('/api/inventarios'),
   fecharInventario: (data, arm) => api(`/api/inventarios/${data}/${enc(arm)}/fechar`, { method: 'POST' }),
@@ -115,10 +115,10 @@ const DB = usaApi ? {
   async contagens(incluirExcluidas) { return demo.get('contagens', []).filter(r => incluirExcluidas || !r.excluido_em); },
   async excluir(id) { demo.set('contagens', demo.get('contagens', []).map(r => r.id === id ? { ...r, excluido_em: new Date().toISOString(), excluido_por: 'analista' } : r)); demo.log('analista', 'excluir', 'contagem', id); },
   async limparData(data, arm) {
-    let n = 0; const agora = new Date().toISOString(); const alvo = r => !r.excluido_em && r.inventario_data === data && (!arm || r.armazem === arm);
+    let n = 0; const agora = new Date().toISOString(); const alvo = r => !r.excluido_em && (!data || r.inventario_data === data) && (!arm || r.armazem === arm);
     demo.set('contagens', demo.get('contagens', []).map(r => alvo(r) ? (n++, { ...r, excluido_em: agora, excluido_por: 'limpeza' }) : r));
     demo.set('recontagens', demo.get('recontagens', []).map(r => alvo(r) ? { ...r, excluido_em: agora } : r));
-    demo.log('analista', 'limpar', 'data', `${fmtBR(data)} ${arm || 'todos'}`); return { excluidos: n };
+    demo.log('analista', 'limpar', 'data', `${data ? fmtBR(data) : 'todas as datas'} ${arm || 'todos'}`); return { excluidos: n };
   },
   async restaurar(id) { demo.set('contagens', demo.get('contagens', []).map(r => r.id === id ? { ...r, excluido_em: null, excluido_por: null } : r)); },
   async inventarios() {

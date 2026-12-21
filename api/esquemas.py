@@ -152,8 +152,8 @@ class CorrigirRecontagem(BaseModel):
 
 
 class LimparData(BaseModel):
-    """Tira do painel toda a contagem de uma data (de um armazém ou de todos)."""
-    inventario_data: date
+    """Tira do painel toda a contagem de uma data, ou de todas (sem data), de um armazém ou de todos."""
+    inventario_data: Optional[date] = None
     armazem: Optional[str] = Field(default=None, max_length=10)
 
     @field_validator("armazem")

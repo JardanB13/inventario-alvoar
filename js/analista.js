@@ -48,7 +48,7 @@ async function telaAnalista() {
     <div id="a-imp-box" hidden></div>
     <div class="card filtros">
       <div class="row">
-        <div><label for="a-data">Data</label><div class="com-botao"><select id="a-data"></select><button type="button" id="a-limpar" title="Apagar a contagem desta data">Limpar</button></div></div>
+        <div><label for="a-data">Data</label><div class="com-botao"><select id="a-data"></select><button type="button" id="a-limpar" title="Apagar a contagem da data escolhida (ou de todas)">Limpar datas</button></div></div>
         <div><label for="a-arm">Armazém</label><select id="a-arm"><option value="">Todos</option>${listaArmazens().map(a => `<option>${esc(a)}</option>`).join('')}</select></div>
         <div style="flex:2 1 220px"><label for="a-busca">Buscar produto</label><input id="a-busca" type="search" placeholder="Código ou descrição"></div>
       </div>
@@ -83,13 +83,15 @@ async function telaAnalista() {
   $('#a-atual').onclick = () => carregar(true);
   // Limpar: tira do painel a contagem da data escolhida (no armazém do filtro, ou em todos)
   $('#a-limpar').onclick = async () => {
-    if (!f.data) return toast('Escolha a data que quer apagar');
-    const alvo = dados.filter(r => r.inventario_data === f.data && (!f.armazem || r.armazem === f.armazem));
+    // "Todas as datas" escolhido: apaga todas
+    const alvo = dados.filter(r => (!f.data || r.inventario_data === f.data) && (!f.armazem || r.armazem === f.armazem));
+    if (!alvo.length) return toast('Nada para apagar');
+    const quando = f.data ? `de ${fmtBR(f.data)}` : `de TODAS as datas (${[...new Set(alvo.map(r => fmtBR(r.inventario_data)))].join(', ')})`;
     const onde = f.armazem ? `do armazém ${f.armazem}` : 'de todos os armazéns';
-    if (!confirm(`Apagar a contagem de ${fmtBR(f.data)} ${onde}?\n\n${alvo.length} ${alvo.length === 1 ? 'linha sai' : 'linhas saem'} do painel, junto com a 2ª e a 3ª contagem dessa data.`)) return;
+    if (!confirm(`Apagar a contagem ${quando} ${onde}?\n\n${alvo.length} ${alvo.length === 1 ? 'linha sai' : 'linhas saem'} do painel, junto com a 2ª e a 3ª contagem.`)) return;
     try {
       const r = await DB.limparData(f.data, f.armazem);
-      toast(`Contagem de ${fmtBR(f.data)} apagada (${r.excluidos} linhas)`);
+      toast(`Contagem ${f.data ? 'de ' + fmtBR(f.data) : 'de todas as datas'} apagada (${r.excluidos} linhas)`);
       f.data = ''; guardaFiltros(); await carregar();
     } catch (e) { toast('Não foi possível apagar: ' + e.message, 5000); }
   };
