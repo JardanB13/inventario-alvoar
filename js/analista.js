@@ -48,7 +48,7 @@ async function telaAnalista() {
     <div id="a-imp-box" hidden></div>
     <div class="card filtros">
       <div class="row">
-        <div><label for="a-data">Data</label><div class="com-botao"><select id="a-data"></select><button type="button" id="a-limpar" title="Apagar a contagem da data escolhida (ou de todas)">Limpar datas</button></div></div>
+        <div><label for="a-data">Data</label><div class="com-botao"><select id="a-data"></select><button type="button" id="a-limpar" title="Esconder do painel o inventário já feito (nada é apagado)">Limpar datas</button></div></div>
         <div><label for="a-arm">Armazém</label><select id="a-arm"><option value="">Todos</option>${listaArmazens().map(a => `<option>${esc(a)}</option>`).join('')}</select></div>
         <div style="flex:2 1 220px"><label for="a-busca">Buscar produto</label><input id="a-busca" type="search" placeholder="Código ou descrição"></div>
       </div>
@@ -81,19 +81,18 @@ async function telaAnalista() {
   app.querySelectorAll('#a-cad button').forEach(b => b.onclick = () => { if (b.dataset.c === 'inv') f.aba = 'inv'; else { f.aba = 'cad'; f.cad = b.dataset.c; } guardaFiltros(); desenhar(); });
   $('#a-cfg').onclick = () => { f.aba = f.aba === 'cad' || f.aba === 'inv' ? 'contagens' : 'cad'; guardaFiltros(); desenhar(); };
   $('#a-atual').onclick = () => carregar(true);
-  // Limpar: tira do painel a contagem da data escolhida (no armazém do filtro, ou em todos)
+  // Limpar datas: esconde do painel o inventário já feito (a data escolhida, ou todas). Nada é apagado:
+  // volta em Configurações > Inventários > Mostrar de novo, ou sozinho quando chega contagem nova na data.
   $('#a-limpar').onclick = async () => {
-    // "Todas as datas" escolhido: apaga todas
     const alvo = dados.filter(r => (!f.data || r.inventario_data === f.data) && (!f.armazem || r.armazem === f.armazem));
-    if (!alvo.length) return toast('Nada para apagar');
-    const quando = f.data ? `de ${fmtBR(f.data)}` : `de TODAS as datas (${[...new Set(alvo.map(r => fmtBR(r.inventario_data)))].join(', ')})`;
-    const onde = f.armazem ? `do armazém ${f.armazem}` : 'de todos os armazéns';
-    if (!confirm(`Apagar a contagem ${quando} ${onde}?\n\n${alvo.length} ${alvo.length === 1 ? 'linha sai' : 'linhas saem'} do painel, junto com a 2ª e a 3ª contagem.`)) return;
+    if (!alvo.length) return toast('Nenhuma data para limpar');
+    const datasTxt = [...new Set(alvo.map(r => fmtBR(r.inventario_data)))].join(', ');
+    if (!confirm(`Tirar do painel ${f.data ? 'a data' : 'as datas'} ${datasTxt}${f.armazem ? ` (${f.armazem})` : ''}?\n\nNada é apagado: para ver de novo, use Configurações > Inventários > Mostrar de novo.`)) return;
     try {
-      const r = await DB.limparData(f.data, f.armazem);
-      toast(`Contagem ${f.data ? 'de ' + fmtBR(f.data) : 'de todas as datas'} apagada (${r.excluidos} linhas)`);
+      await DB.ocultarDatas(f.data, f.armazem);
+      toast(`${f.data ? 'Data ' + fmtBR(f.data) : 'Datas'} fora do painel. Nada foi apagado.`, 4000);
       f.data = ''; guardaFiltros(); await carregar();
-    } catch (e) { toast('Não foi possível apagar: ' + e.message, 5000); }
+    } catch (e) { toast('Não foi possível limpar: ' + e.message, 5000); }
   };
   $('#a-xlsx').onclick = () => exportarExcel(filtrados(), nomeArquivo());
   $('#a-mail').onclick = () => dialogoEmail(filtrados());
@@ -723,14 +722,18 @@ async function telaAnalista() {
     ${lst.length ? `<div class="scroll painel"><table><thead><tr><th>Data</th><th>Armazém</th><th>Conferentes</th><th>Situação</th><th></th></tr></thead><tbody>
     ${lst.map(s => `<tr><td>${fmtBR(s.data)}</td><td>${esc(s.armazem)}</td>
       <td class="small">${s.conferentes.length ? s.conferentes.map(c => `${esc(c.conferente)}: ${c.linhas} linhas, último envio ${fmtHora(c.ultimo_envio)}`).join('<br>') : '<span class="muted">nada recebido</span>'}</td>
-      <td>${s.status === 'fechado' ? `<span class="badge n-ok">Fechado</span>${s.fechado_em ? `<div class="small muted">${fmtHora(s.fechado_em)}</div>` : ''}` : '<span class="badge n-atencao">Aberto</span>'}</td>
+      <td>${s.status === 'fechado' ? `<span class="badge n-ok">Fechado</span>${s.fechado_em ? `<div class="small muted">${fmtHora(s.fechado_em)}</div>` : ''}` : '<span class="badge n-atencao">Aberto</span>'}${s.oculto ? ' <span class="badge n-falta">Fora do painel</span>' : ''}</td>
       <td><button class="mini" data-d="${esc(s.data)}" data-a="${esc(s.armazem)}" data-st="${esc(s.status)}">${s.status === 'fechado' ? 'Reabrir' : 'Fechar'}</button>
-        <button class="mini" data-ver="${esc(s.data)}" data-a="${esc(s.armazem)}">Ver no painel</button></td></tr>`).join('')}
+        ${s.oculto ? `<button class="mini" data-mostrar="${esc(s.data)}" data-a="${esc(s.armazem)}">Mostrar de novo</button>` : `<button class="mini" data-ver="${esc(s.data)}" data-a="${esc(s.armazem)}">Ver no painel</button>`}</td></tr>`).join('')}
     </tbody></table></div>` : '<div class="card muted">Nenhum inventário ainda. A sessão abre sozinha quando chega a primeira linha da data e armazém.</div>'}`;
     corpo.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
       const fechar = b.dataset.st !== 'fechado';
       if (fechar && !confirm(`Fechar o inventário de ${fmtBR(b.dataset.d)} (${b.dataset.a})? Os conferentes não conseguem mais enviar linhas para ele.`)) return;
       try { await (fechar ? DB.fecharInventario : DB.reabrirInventario)(b.dataset.d, b.dataset.a); toast(fechar ? 'Inventário fechado' : 'Inventário reaberto'); abaInventarios(corpo); }
+      catch (e) { toast('Erro: ' + e.message); }
+    });
+    corpo.querySelectorAll('[data-mostrar]').forEach(b => b.onclick = async () => {
+      try { await DB.ocultarDatas(b.dataset.mostrar, b.dataset.a, false); toast(`${fmtBR(b.dataset.mostrar)} (${b.dataset.a}) de volta no painel`); await carregar(); abaInventarios(corpo); }
       catch (e) { toast('Erro: ' + e.message); }
     });
     corpo.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => { f.data = b.dataset.ver; f.armazem = b.dataset.a; f.aba = 'contagens'; f.vis = 'linhas'; Object.entries(sel).forEach(([k, el]) => el.value = f[k]); LS.set('inv.filtros', f); desenhar(); });
@@ -786,7 +789,7 @@ async function telaAnalista() {
       e.preventDefault(); const nome = $('#cfg-nome').value.trim(); if (nome.length < 2) return;
       try { await DB.novoConferente(nome); $('#cfg-nome').value = ''; await carregarCadastros(); conferentes(); toast('Conferente adicionado'); } catch (err) { toast('Erro: ' + err.message); }
     };
-    const ACAO = { excluir: 'excluiu', restaurar: 'restaurou', corrigir: 'corrigiu', fechar: 'fechou', reabrir: 'reabriu', criar: 'criou', alterar: 'alterou', salvar: 'salvou' };
+    const ACAO = { ocultar: 'tirou do painel', mostrar: 'mostrou de novo', excluir: 'excluiu', restaurar: 'restaurou', corrigir: 'corrigiu', fechar: 'fechou', reabrir: 'reabriu', criar: 'criou', alterar: 'alterou', salvar: 'salvou' };
     async function historico() {
       try {
         const lst = await DB.auditoria();

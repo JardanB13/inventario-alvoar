@@ -83,10 +83,16 @@ def _v3_recontagens(conn) -> None:
     b.recontagens.create(conn, checkfirst=True)
 
 
+def _v4_ocultar(conn) -> None:
+    """Inventários já feitos podem ser escondidos do painel (botão Limpar datas) sem apagar nada."""
+    _add_coluna(conn, "inv_inventarios", "oculto", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0")
+
+
 VERSOES: list[tuple[int, str, Callable]] = [
     (1, "Base: produtos e contagens", _v1_base),
     (2, "Cadastros, sessões de inventário, configuração, auditoria e exclusão lógica", _v2_estrutura),
     (3, "2ª e 3ª contagem (recontagem dos itens com erro)", _v3_recontagens),
+    (4, "Ocultar inventários já feitos do painel", _v4_ocultar),
 ]
 VERSAO_ATUAL = VERSOES[-1][0]
 

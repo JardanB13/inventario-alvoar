@@ -151,10 +151,12 @@ class CorrigirRecontagem(BaseModel):
         return v.strip().upper()
 
 
-class LimparData(BaseModel):
-    """Tira do painel toda a contagem de uma data, ou de todas (sem data), de um armazém ou de todos."""
+
+class OcultarInventarios(BaseModel):
+    """Esconde (ou mostra de novo) no painel o inventário de uma data, ou de todas (sem data)."""
     inventario_data: Optional[date] = None
     armazem: Optional[str] = Field(default=None, max_length=10)
+    oculto: bool = True
 
     @field_validator("armazem")
     @classmethod

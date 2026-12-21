@@ -1,7 +1,7 @@
 // Guarda a tela do sistema no celular: abre na hora, mesmo com o servidor dormindo ou sem sinal.
 // Os dados (/api) nunca são guardados aqui: sempre vão direto para o servidor.
 // Ao mudar a versão aqui, mude também o ?v= dos arquivos no index.html (o navegador guarda os scripts pelo endereço)
-const CACHE = 'inventario-alvoar-v22';
+const CACHE = 'inventario-alvoar-v23';
 const TELA = ['./', 'index.html', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'css/app.css',
   'js/nucleo.js', 'js/regras.js', 'js/dados.js', 'js/excel.js', 'js/conferente.js', 'js/analista.js', 'js/app.js'];
 

@@ -21,7 +21,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (Boolean, Column, Date, DateTime, Index, Integer, MetaData, Numeric, String, Table, Text,
-                        UniqueConstraint, create_engine)
+                        UniqueConstraint, create_engine, false)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -76,6 +76,8 @@ inventarios = Table(
     Column("aberto_em", DateTime(timezone=True)),
     Column("fechado_em", DateTime(timezone=True)),
     Column("observacao", Text),
+    # v4: "Limpar datas" só esconde do painel o inventário já feito; nada é apagado
+    Column("oculto", Boolean, nullable=False, default=False, server_default=false()),
     UniqueConstraint("data", "armazem", name="uq_inv_inventarios_data_armazem"),
 )
 
