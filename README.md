@@ -10,8 +10,8 @@ Hoje dois conferentes contam os armazéns FRIO e SECO e anotam em folhas: págin
 
 | Quem | Onde | O que faz |
 |---|---|---|
-| Conferentes | Celular, pelo navegador (`#conferente-1`, `#conferente-2`…) | Anotam o produto (código), a quantidade em unidades e a validade (`24-1`), e tocam em Adicionar. O Nº da linha é automático. Duas abas: **Anotar** e **Enviar**. Em Enviar, um botão manda tudo para a analista (inclusive correções e exclusões de linhas já enviadas); sem internet, geram o arquivo da contagem. Funciona sem sinal. |
-| Analista de inventário | Computador (`#analista`) | Três abas: **Contagens** (visões Linhas, Por produto e Conferente 1 × 2, com importar arquivo, e-mail e Excel), **Inventários** (abrir/fechar cada data + armazém) e **Cadastros** (Produtos, Conferentes, Regras e exportação, Histórico). Baixa o Excel e monta o e-mail. |
+| Conferentes | Celular, pelo navegador (`#conferente-1`, `#conferente-2`…) | Anotam o produto (código), a quantidade em **palete, caixas e unidades** (com o total em unidades na hora) e a validade (`24-1`), e tocam em Adicionar. O Nº da linha é automático. Duas abas: **Anotar** e **Enviar**. Em Enviar, um botão manda tudo para a analista (inclusive correções e exclusões de linhas já enviadas); sem internet, geram o arquivo da contagem. Funciona sem sinal. |
+| Analista de inventário | Computador (`#analista`) | Cinco abas: **Contagens** (visões Linhas, Por produto e Conferente 1 × 2, com importar arquivo, e-mail e Excel), **2ª contagem** e **3ª contagem** (recontagem só dos itens com erro no Físico × Sistema, com Corrigir e exportar), **Inventários** (abrir/fechar cada data + armazém) e **Cadastros** (Produtos, Conferentes, Regras e exportação, Histórico). Baixa o Excel e monta o e-mail. |
 
 ### Regras principais
 
@@ -31,6 +31,8 @@ Hoje dois conferentes contam os armazéns FRIO e SECO e anotam em folhas: págin
 - **Total em unidades:** palete × un/palete + caixas × un/caixa + unidades. Sem o fator no cadastro, o total aparece como `?`.
 - **Divergências:** para cada data, armazém, produto e validade, compara o total de cada conferente. Mostra o que ficou diferente, o que só um contou e o que bateu, com Pág/Nº para a recontagem.
 - **Sessão de inventário:** cada data + armazém é uma sessão, aberta sozinha na primeira linha recebida. Quando a analista **fecha**, o servidor recusa linhas novas ou corrigidas e o celular mostra o motivo. Dá para reabrir.
+- **2ª e 3ª contagem:** depois do Físico × Sistema, a analista digita ou cola na aba **2ª contagem** os códigos que deram erro (ou traz as divergências do Conferente 1 × 2). Cada validade contada vira uma linha, com a 1ª contagem de cada conferente ao lado; ela digita palete, caixas e unidades recontados e vê a diferença. Se ainda tiver erro, o botão **3ª contagem** manda o item para a aba seguinte (ou todos os que não bateram de uma vez).
+- **Corrigir:** o botão **Corrigir e exportar Excel** pega a última recontagem de cada item (a 3ª, se tiver quantidade; senão a 2ª) e substitui as linhas da 1ª contagem daquela data e armazém, para cada conferente, no mesmo endereço da folha e com a observação "2ª contagem" ou "3ª contagem". As linhas antigas saem por exclusão lógica (ficam no Histórico e podem ser restauradas). Em seguida baixa o Excel já corrigido, com a aba extra **Recontagem** (1ª, 2ª, 3ª e a quantidade que valeu). Corrigir de novo não duplica.
 - **Nada some do banco:** a exclusão é lógica (a linha fica guardada com quem excluiu e quando) e pode ser restaurada pelo histórico.
 
 ### Excel exportado pela analista
@@ -38,6 +40,7 @@ Hoje dois conferentes contam os armazéns FRIO e SECO e anotam em folhas: págin
 1. **Painel de Controle:** Pág, Nº, Produto, Descrição, Palete, Caixas, Unid., Total, Data e Dias p/ vencer com as cores da criticidade.
 2. **Contagem Física:** as colunas da aba de mesmo nome da planilha de totalização (Nº Folha, Equipe, Centro, Depósito, Material, Qtde.…), mais a validade. É só copiar e colar.
 3. **Consolidado:** a soma por material e armazém, com a menor validade.
+4. **Recontagem** (só no Excel do botão Corrigir): produto, validade, 1ª contagem de cada conferente, 2ª, 3ª e a quantidade corrigida.
 
 ## Arquitetura
 
@@ -73,6 +76,7 @@ inv_config (regras, exportação) · inv_auditoria (histórico) · inv_schema_ve
 | `GET /api/contagens`, `DELETE /api/contagens/{id}`, `POST /api/contagens/{id}/restaurar` | Analista | Token (12 h) |
 | `GET /api/inventarios`, `POST /api/inventarios/{data}/{armazem}/fechar` e `/reabrir` | Analista | Token |
 | `POST /api/produtos` | Analista | Token |
+| `GET/POST /api/recontagens`, `DELETE /api/recontagens/{id}`, `POST /api/recontagens/corrigir` | Analista (2ª e 3ª contagem) | Token |
 | `GET/POST/PATCH /api/conferentes`, `GET/PATCH /api/armazens` | Analista | Token |
 | `PUT /api/config/regras`, `GET/PUT /api/config/exportacao`, `GET /api/auditoria` | Analista | Token |
 | `GET /vivo` | Checagem do Render (não toca no banco) | Não |
@@ -113,8 +117,8 @@ Dockerfile, render.yaml       publicação da API no Render
 1. No Render, **New > Blueprint** com este repositório. O `render.yaml` já traz tudo.
 2. Variáveis: `DATABASE_URL` (connection string do Neon), `SENHA_ANALISTA`. O `SEGREDO_SESSAO` é gerado pelo Render.
 3. Ao iniciar, a API aplica as versões de estrutura que faltam (`inv_schema_versao`). Elas **só acrescentam** tabelas, colunas e valores iniciais: nenhuma linha existente é alterada ou apagada.
-   Para aplicar à mão, defina `MIGRACOES_AUTOMATICAS=0` no Render e rode `db/migracoes/002_estrutura.sql` no SQL Editor do Neon.
-4. Confira em `https://<servico>.onrender.com/saude`: deve responder `"estrutura": 2`.
+   Para aplicar à mão, defina `MIGRACOES_AUTOMATICAS=0` no Render e rode `db/migracoes/002_estrutura.sql` e `db/migracoes/003_recontagens.sql` no SQL Editor do Neon.
+4. Confira em `https://<servico>.onrender.com/saude`: deve responder `"estrutura": 3`.
 
 ### Site (GitHub Pages)
 

@@ -118,7 +118,8 @@ async function arquivoConferente(rows) {
 }
 
 // Excel da analista: Painel de Controle + Contagem Física + Consolidado
-async function exportarExcel(lista, nome) {
+// recontagem (opcional): itens da 2ª/3ª contagem já aplicados, para a aba "Recontagem"
+async function exportarExcel(lista, nome, recontagem) {
   toast('Gerando planilha…');
   try { await carregaExcel(); } catch (e) { return toast(e.message); }
   const c = cfgAnalista();
@@ -189,6 +190,15 @@ async function exportarExcel(lista, nome) {
     if (r.validade) { g.vs.add(r.validade); if (!g.val || r.validade < g.val) g.val = r.validade; } m.set(k, g); });
   [...m.values()].forEach(g => w3.addRow({ ...g, pal: g.pal || null, cx: g.cx || null, un: g.un || null, tot: g.semTot ? null : g.tot, val: asDate(g.val), nv: g.vs.size }));
   cabXL(w3);
+
+  if (recontagem && recontagem.length) {
+    const w4 = wb.addWorksheet('Recontagem');
+    w4.columns = [{ header: 'Produto', key: 'mat', width: 10 }, { header: 'Descrição', key: 'desc', width: 44 }, { header: 'Validade', key: 'val', width: 12, style: { numFmt: 'dd/mm/yyyy' } },
+      { header: '1ª contagem', key: 'c1', width: 34 }, { header: '2ª contagem', key: 'c2', width: 12, style: { numFmt: '#,##0' } }, { header: '3ª contagem', key: 'c3', width: 12, style: { numFmt: '#,##0' } },
+      { header: 'Quantidade corrigida', key: 'fin', width: 20, style: { numFmt: '#,##0' } }, { header: 'Valeu a', key: 'rod', width: 12 }];
+    recontagem.forEach(r => w4.addRow({ mat: codNum(r.material), desc: r.descricao, val: asDate(r.validade), c1: r.primeira, c2: r.segunda, c3: r.terceira, fin: r.final, rod: `${r.rodada}ª contagem` }));
+    cabXL(w4);
+  }
 
   baixar(new Blob([await wb.xlsx.writeBuffer()], { type: XL }), nome + '.xlsx');
   toast('Planilha baixada');

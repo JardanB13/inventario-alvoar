@@ -24,7 +24,7 @@ from api import banco, seguranca  # noqa: E402
 def cliente():
     seguranca.limpar_tentativas()
     with banco.engine.begin() as c:
-        for t in (banco.contagens, banco.inventarios, banco.auditoria):
+        for t in (banco.contagens, banco.recontagens, banco.inventarios, banco.auditoria):
             c.execute(t.delete())
     return TestClient(app)
 

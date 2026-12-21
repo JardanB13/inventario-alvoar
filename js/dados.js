@@ -21,6 +21,9 @@ const DEMO_PRODUTOS = [
   ['600593', 'LEITE EM PO INST CAMPONESA 1000G', 'SECO', null, null]
 ].map(([codigo, descricao, armazem, un_por_caixa, un_por_palete]) => ({ codigo, descricao, armazem, vida_util_dias: null, un_por_caixa, un_por_palete }));
 
+// id curto e sempre igual para o mesmo texto (linha corrigida pela recontagem no modo demonstração)
+function hashTxt(t) { let a = 0x811c9dc5, b = 0x01000193; for (const ch of String(t)) { const c = ch.codePointAt(0); a = Math.imul(a ^ c, 16777619) >>> 0; b = Math.imul(b ^ c, 2246822519) >>> 0; } return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0'); }
+
 /* ---------- camada de dados ---------- */
 // Com API_URL em config.js, os dados vão para a API (banco Neon). Sem ela, modo demonstração.
 const API = (CFG.API_URL || '').replace(/\/+$/, '');
@@ -61,7 +64,7 @@ const DB = usaApi ? {
   enviar: rows => api('/api/contagens', json('POST', rows)),
   excluirDoConferente: (conferente, ids) => api('/api/contagens/excluir', json('POST', { conferente, ids })),
   // analista
-  contagens: () => api('/api/contagens'),
+  contagens: incluirExcluidas => api('/api/contagens' + (incluirExcluidas ? '?incluir_excluidas=true' : '')),
   excluir: id => api('/api/contagens/' + enc(id), { method: 'DELETE' }),
   restaurar: id => api('/api/contagens/' + enc(id) + '/restaurar', { method: 'POST' }),
   inventarios: () => api('/api/inventarios'),
@@ -76,6 +79,11 @@ const DB = usaApi ? {
   exportacao: () => api('/api/config/exportacao'),
   salvarExportacao: e => api('/api/config/exportacao', json('PUT', e)),
   auditoria: () => api('/api/auditoria?limite=60'),
+  // 2ª e 3ª contagem
+  recontagens: (data, arm) => api(`/api/recontagens?data=${data}&armazem=${enc(arm)}`),
+  salvarRecontagens: rows => api('/api/recontagens', json('POST', rows)),
+  excluirRecontagem: id => api('/api/recontagens/' + enc(id), { method: 'DELETE' }),
+  corrigirRecontagem: (data, arm) => api('/api/recontagens/corrigir', json('POST', { inventario_data: data, armazem: arm })),
   async sessao() { if (!LS.get('inv.token', '')) return null; try { await api('/api/sessao'); return { ok: true }; } catch { return null; } },
   async entrar(senha) { const r = await api('/api/login', json('POST', { senha })); LS.set('inv.token', r.token); },
   async sair() { LS.set('inv.token', ''); }
@@ -103,7 +111,7 @@ const DB = usaApi ? {
     demo.set('contagens', demo.get('contagens', []).map(r => { if (s.has(r.id) && r.conferente === conferente && !r.excluido_em) { n++; return { ...r, excluido_em: new Date().toISOString(), excluido_por: conferente }; } return r; }));
     return { excluidos: n, recusados: [] };
   },
-  async contagens() { return demo.get('contagens', []).filter(r => !r.excluido_em); },
+  async contagens(incluirExcluidas) { return demo.get('contagens', []).filter(r => incluirExcluidas || !r.excluido_em); },
   async excluir(id) { demo.set('contagens', demo.get('contagens', []).map(r => r.id === id ? { ...r, excluido_em: new Date().toISOString(), excluido_por: 'analista' } : r)); demo.log('analista', 'excluir', 'contagem', id); },
   async restaurar(id) { demo.set('contagens', demo.get('contagens', []).map(r => r.id === id ? { ...r, excluido_em: null, excluido_por: null } : r)); },
   async inventarios() {
@@ -127,6 +135,52 @@ const DB = usaApi ? {
   async exportacao() { return demo.get('exportacao', { centro: '', email: '' }); },
   async salvarExportacao(e) { demo.set('exportacao', e); return e; },
   async auditoria() { return demo.get('auditoria', []); },
+  // 2ª e 3ª contagem: mesmo comportamento da API (api/rotas/recontagens.py)
+  async recontagens(data, arm) { return demo.get('recontagens', []).filter(r => !r.excluido_em && r.inventario_data === data && r.armazem === arm); },
+  async salvarRecontagens(rows) {
+    const all = demo.get('recontagens', []); const agora = new Date().toISOString(); const out = [];
+    rows.forEach(x => {
+      let a = all.find(r => r.id === x.id && !r.excluido_em) || all.find(r => !r.excluido_em && r.inventario_data === x.inventario_data && r.armazem === x.armazem
+        && r.material === x.material && (r.validade || null) === (x.validade || null) && r.rodada === x.rodada);
+      if (!a) { a = { ...x, status: 'aberta', criado_em: agora }; all.push(a); out.push(a); return; }
+      const mudouQtd = ['qtd_paletes', 'qtd_caixas', 'qtd_unidades', 'validade', 'material'].some(k => (a[k] ?? null) !== (x[k] ?? null));
+      Object.assign(a, { ...x, id: a.id, atualizado_em: agora }); if (mudouQtd) a.status = 'aberta'; out.push(a);
+    });
+    demo.set('recontagens', all); return out;
+  },
+  async excluirRecontagem(id) { demo.set('recontagens', demo.get('recontagens', []).map(r => r.id === id ? { ...r, excluido_em: new Date().toISOString() } : r)); },
+  async corrigirRecontagem(data, arm) {
+    const recs = demo.get('recontagens', []).filter(r => !r.excluido_em && r.inventario_data === data && r.armazem === arm);
+    if (!recs.length) throw new Error('Nenhum item na 2ª ou 3ª contagem desta data e armazém');
+    let cont = demo.get('contagens', []);
+    const confs = [...new Set(cont.filter(r => !r.excluido_em && r.inventario_data === data && r.armazem === arm).map(r => r.conferente))].sort();
+    if (!confs.length) throw new Error('Não há 1ª contagem desta data e armazém para corrigir');
+    const agora = new Date().toISOString(); const temQtd = r => r && ['qtd_paletes', 'qtd_caixas', 'qtd_unidades'].some(k => r[k] != null);
+    const grupos = new Map(); recs.forEach(r => { const k = r.material + '|' + (r.validade || ''); grupos.set(k, { ...grupos.get(k), [r.rodada]: r }); });
+    let itens = 0, linhas = 0; const sem = [];
+    grupos.forEach(g => {
+      const fin = temQtd(g[3]) ? g[3] : temQtd(g[2]) ? g[2] : null; const ref0 = g[2] || g[3];
+      if (!fin) { sem.push(ref0.material); return; }
+      const rotulo = `${fin.rodada}ª contagem`, val = fin.validade || null;
+      confs.forEach(conf => {
+        const idNovo = 'rec-' + hashTxt(`${data}|${arm}|${fin.material}|${val || ''}|${conf}`);
+        const orig = cont.filter(r => !r.excluido_em && r.id !== idNovo && r.inventario_data === data && r.armazem === arm && r.conferente === conf && r.material === fin.material && (r.validade || null) === val)
+          .sort((a, b) => (a.pagina || 0) - (b.pagina || 0) || (a.numero || 0) - (b.numero || 0));
+        orig.forEach(o => { o.excluido_em = agora; o.excluido_por = rotulo; demo.log('analista', 'excluir', 'contagem', o.id, { motivo: 'substituída pela ' + rotulo }); });
+        const ex = cont.find(r => r.id === idNovo), ref = orig[0] || ex;
+        const v = { id: idNovo, inventario_data: data, conferente: conf, armazem: arm, pagina: ref?.pagina ?? null, numero: ref?.numero ?? null, material: fin.material,
+          descricao: fin.descricao || null, item_novo: !PRODUTOS.has(fin.material), qtd_paletes: fin.qtd_paletes ?? null, qtd_caixas: fin.qtd_caixas ?? null, qtd_unidades: fin.qtd_unidades ?? null,
+          validade: val, obs: [rotulo, fin.obs].filter(Boolean).join(' · '), excluido_em: null, excluido_por: null };
+        if (ex) Object.assign(ex, v, { atualizado_em: agora }); else cont.push({ ...v, anotado_em: agora, enviado_em: agora });
+        demo.log('analista', 'corrigir', 'contagem', idNovo); linhas++;
+      });
+      [g[2], g[3]].filter(Boolean).forEach(r => { r.status = 'corrigida'; r.corrigido_em = agora; });
+      itens++;
+    });
+    const todas = demo.get('recontagens', []).map(r => recs.find(x => x.id === r.id) || r);
+    demo.set('contagens', cont); demo.set('recontagens', todas);
+    return { itens, linhas, conferentes: confs, sem_quantidade: sem };
+  },
   async sessao() { return { demo: true }; }, async entrar() {}, async sair() {}
 };
 

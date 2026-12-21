@@ -78,9 +78,15 @@ def _v2_estrutura(conn) -> None:
                  .on_conflict_do_nothing(index_elements=["chave"]))
 
 
+def _v3_recontagens(conn) -> None:
+    """2ª e 3ª contagem dos itens que deram erro no Físico × Sistema."""
+    b.recontagens.create(conn, checkfirst=True)
+
+
 VERSOES: list[tuple[int, str, Callable]] = [
     (1, "Base: produtos e contagens", _v1_base),
     (2, "Cadastros, sessões de inventário, configuração, auditoria e exclusão lógica", _v2_estrutura),
+    (3, "2ª e 3ª contagem (recontagem dos itens com erro)", _v3_recontagens),
 ]
 VERSAO_ATUAL = VERSOES[-1][0]
 

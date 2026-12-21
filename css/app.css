@@ -13,6 +13,7 @@
 }
 body[data-arm="SECO"]{--arm:var(--seco);--arm-soft:var(--seco-soft);--arm-ink:var(--seco-ink)}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);font-variant-numeric:tabular-nums;overflow-x:clip;-webkit-font-smoothing:antialiased}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -115,6 +116,7 @@ dialog form{padding:20px}dialog::backdrop{background:rgba(0,0,0,.6)}
 .folha .qv{margin-top:12px;flex-wrap:nowrap}.folha .qv>div{flex:1 1 0;min-width:0}
 .folha .cod input,.qv input{font-size:22px;font-weight:650}
 .qv input{text-align:center}
+.folha .val{margin-top:6px}.folha .val input{font-size:22px;font-weight:650;max-width:220px}
 .obs{margin-top:10px}.obs summary{cursor:pointer;color:var(--muted);font-size:14px;font-weight:600;padding:6px 0;list-style:none}
 .obs summary::before{content:"+ "}.obs[open] summary::before{content:"− "}
 .folha .acts{display:flex;gap:8px;margin-top:14px}.folha .acts .pri{flex:3 1 auto;min-height:52px;font-size:16px}.folha .acts button:not(.pri){flex:1 1 auto}
@@ -185,3 +187,14 @@ details.mais-filtros[open]>summary{margin-bottom:8px}
 button.grande{min-height:56px;font-size:17px;margin:14px 0 6px}
 details.card.mais[open]>summary{margin-bottom:8px}
 @media(max-width:700px){.barra .acoes-top,.pag-top .acoes-top{width:100%}.barra .acoes-top button,.pag-top .acoes-top button{flex:1 1 auto}.barra .seg{width:100%}.barra .seg button{flex:1 1 auto;padding:6px 8px}}
+
+/* 2ª e 3ª contagem */
+.n-pronto{background:var(--brand)}.n-falta{background:var(--line-2);color:var(--ink)}
+.rcont td.q-in{width:84px;padding:4px}.rcont td.q-in input{text-align:center;font-weight:700;font-size:15px}
+.rcont input.val-in{width:110px}
+.rcont td.dif{color:var(--crit);font-weight:700}
+.rcont td.tot{color:var(--ink);font-weight:700;font-size:15px}.rcont td.c1,.rcont td.dif,.rcont td.c2{white-space:nowrap}
+.rcont .nowrap,.nowrap{white-space:nowrap}
+.rcont button.mini{border-color:var(--line-2);color:var(--ink)}
+.corrigir{border-color:var(--brand)}
+.rcont td:nth-child(2){min-width:220px}

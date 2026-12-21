@@ -6,14 +6,14 @@ async function telaAnalista() {
   document.body.dataset.arm = '';
   const s = await DB.sessao();
   if (!s) return telaLogin();
-  // aba: contagens | inv | cad · vis (dentro de Contagens): linhas | produto | div · cad: prod | conf | regras | hist
+  // aba: contagens | rc2 | rc3 | inv | cad · vis (dentro de Contagens): linhas | produto | div · cad: prod | conf | regras | hist
   const f = Object.assign({ data: '', armazem: '', conferente: '', nivel: '', busca: '', aba: 'contagens', vis: 'linhas', cad: 'prod', ordem: 'endereco' }, LS.get('inv.filtros', {}));
   // abas da versão anterior (painel, cons, div, importar, prod, cfg) caem no lugar novo
   const ANTIGA = { painel: ['contagens', 'linhas'], cons: ['contagens', 'produto'], div: ['contagens', 'div'], importar: ['contagens', 'linhas'] };
   if (ANTIGA[f.aba]) [f.aba, f.vis] = ANTIGA[f.aba];
   if (f.aba === 'prod') { f.aba = 'cad'; f.cad = 'prod'; }
   if (f.aba === 'cfg') { f.aba = 'cad'; f.cad = 'regras'; }
-  if (!['contagens', 'inv', 'cad'].includes(f.aba)) f.aba = 'contagens';
+  if (!['contagens', 'rc2', 'rc3', 'inv', 'cad'].includes(f.aba)) f.aba = 'contagens';
   if (!['linhas', 'produto', 'div'].includes(f.vis)) f.vis = 'linhas';
   if (!['prod', 'conf', 'regras', 'hist'].includes(f.cad)) f.cad = 'prod';
   const guardaFiltros = () => LS.set('inv.filtros', f);
@@ -26,6 +26,8 @@ async function telaAnalista() {
   </div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-aba="contagens">Contagens</button>
+    <button role="tab" data-aba="rc2">2ª contagem</button>
+    <button role="tab" data-aba="rc3">3ª contagem</button>
     <button role="tab" data-aba="inv">Inventários</button>
     <button role="tab" data-aba="cad">Cadastros</button>
   </nav>
@@ -125,6 +127,7 @@ async function telaAnalista() {
     if (!emContagens) {
       const corpo = $('#a-corpo');
       if (f.aba === 'inv') return abaInventarios(corpo);
+      if (f.aba === 'rc2' || f.aba === 'rc3') return abaRecontagem(corpo, f.aba === 'rc3' ? 3 : 2);
       if (f.cad === 'prod') return abaProdutos(corpo);
       return abaConfig(corpo, f.cad);
     }
@@ -321,6 +324,180 @@ async function telaAnalista() {
     ${lst.length ? `<div class="scroll painel"><table><thead><tr><th>Data</th><th>Armazém</th><th>Produto</th><th>Descrição</th><th>Validade</th><th class="num">${esc(n1)}</th><th class="num">${esc(n2)}</th><th class="num">Diferença</th><th>Situação</th></tr></thead><tbody>
     ${lst.map(d => `<tr><td>${fmtCurta(d.inventario_data)}</td><td>${esc(d.armazem)}</td><td class="prod">${esc(d.material)}</td><td>${esc(d.descricao)}</td><td>${fmtCurta(d.validade)}</td>${cel(d.por[n1])}${cel(d.por[n2])}<td class="num">${d.diferenca != null && d.diferenca !== 0 ? fmtN(d.diferenca) : ''}</td><td><span class="badge n-${SIT[d.situacao][1]}">${SIT[d.situacao][0]}</span></td></tr>`).join('')}
     </tbody></table></div>` : '<div class="card muted">Nada para comparar com esses filtros.</div>'}`;
+  }
+
+  /* ---- 2ª e 3ª contagem: recontagem só dos itens que deram erro no Físico × Sistema ---- */
+  // A analista põe na 2ª contagem os produtos com erro, digita o que foi recontado e, se ainda
+  // houver erro, manda o item para a 3ª. "Corrigir" troca as linhas da 1ª contagem pela última
+  // recontagem de cada item (no servidor, com histórico) e baixa o Excel já corrigido.
+  async function abaRecontagem(corpo, rodada) {
+    const datas = [...new Set(dados.map(r => r.inventario_data))].sort().reverse();
+    const arms = listaArmazens();
+    const rc = Object.assign({ data: '', arm: '' }, LS.get('inv.rc', {}));
+    if (!datas.includes(rc.data)) rc.data = f.data && datas.includes(f.data) ? f.data : datas[0] || '';
+    if (!arms.includes(rc.arm)) rc.arm = f.armazem && arms.includes(f.armazem) ? f.armazem : (arms.find(a => dados.some(r => r.inventario_data === rc.data && r.armazem === a)) || arms[0] || '');
+    LS.set('inv.rc', rc);
+    if (!rc.data) { corpo.innerHTML = '<div class="card muted">Ainda não chegou nenhuma 1ª contagem. A 2ª e a 3ª contagem aparecem depois que os conferentes enviarem.</div>'; return; }
+    corpo.innerHTML = '<p class="muted">Carregando…</p>';
+    let recs, primeira;
+    try {
+      const [r, todas] = await Promise.all([DB.recontagens(rc.data, rc.arm), DB.contagens(true)]);
+      recs = r;
+      // 1ª contagem como os conferentes mandaram: as linhas que a correção trocou continuam valendo aqui
+      primeira = todas.filter(x => x.inventario_data === rc.data && x.armazem === rc.arm &&
+        (x.excluido_em ? /ª contagem$/.test(x.excluido_por || '') : !String(x.id).startsWith('rec-')));
+    } catch (e) { corpo.innerHTML = `<p class="warn">Não foi possível carregar: ${esc(e.message)}</p>`; return; }
+    if (f.aba !== (rodada === 3 ? 'rc3' : 'rc2')) return;
+
+    const nomes = listaConferentes().filter(n => primeira.some(r => r.conferente === n));
+    const chave = (m, v) => `${m}|${v || ''}`;
+    const grupos1 = new Map(divergencias(primeira, nomes, PRODUTOS).map(g => [chave(g.material, g.validade), g]));
+    const daRodada = n => recs.filter(r => r.rodada === n).sort((a, b) => String(a.material).localeCompare(String(b.material)) || String(a.validade || '').localeCompare(String(b.validade || '')));
+    const acha = (n, m, v) => recs.find(r => r.rodada === n && r.material === m && (r.validade || null) === (v || null));
+    const temQtd = r => r && ['qtd_paletes', 'qtd_caixas', 'qtd_unidades'].some(k => r[k] != null);
+    const totalRec = r => temQtd(r) ? qtdTotal(r, PRODUTOS.get(String(r.material))) : null;
+    const qtdTxt = c => c.semTotal ? `${c.paletes || 0} pal · ${c.caixas || 0} cx · ${c.unidades || 0} un` : fmtN(c.total);
+    const primeiraCel = r => {
+      const g = grupos1.get(chave(r.material, r.validade));
+      if (!g) return '<td class="num muted">não contado</td>';
+      return `<td class="num small c1">${nomes.map(n => g.por[n] ? `${esc(n)}: <b>${qtdTxt(g.por[n])}</b>` : `${esc(n)}: <span class="muted">—</span>`).join('<br>')}</td>`;
+    };
+    const difCel = (r, t) => {
+      const g = grupos1.get(chave(r.material, r.validade));
+      if (t == null) return '<td class="num"></td>';
+      const vals = nomes.map(n => g?.por[n] ? (g.por[n].semTotal ? null : g.por[n].total) : 0);
+      if (vals.some(v => v == null)) return '<td class="num muted">?</td>';
+      const difs = vals.map(v => t - v);
+      const fmt = d => d === 0 ? '0' : (d > 0 ? '+' : '') + fmtN(d);
+      // um número quando os conferentes contaram igual; senão, a diferença para cada um
+      const txt = new Set(difs).size === 1 ? fmt(difs[0]) : nomes.map((n, i) => `${esc(n)}: ${fmt(difs[i])}`).join('<br>');
+      return `<td class="num small ${difs.every(d => d === 0) ? '' : 'dif'}">${txt}</td>`;
+    };
+    const situacao = (r, n) => {
+      if (n === 2 && acha(3, r.material, r.validade)) return '<span class="badge n-atencao">Na 3ª contagem</span>';
+      if (r.status === 'corrigida') return '<span class="badge n-ok">Corrigido</span>';
+      return temQtd(r) ? '<span class="badge n-pronto">Contado</span>' : '<span class="badge n-falta">Falta contar</span>';
+    };
+    const ent = (r, k) => `<input data-k="${k}" inputmode="decimal" value="${esc(r[k] ?? '')}" aria-label="${k === 'qtd_paletes' ? 'Palete' : k === 'qtd_caixas' ? 'Caixas' : 'Unidades'}">`;
+    const lst = daRodada(rodada);
+    const prontos = new Set(); const faltam = new Set();
+    [...new Set(recs.map(r => chave(r.material, r.validade)))].forEach(k => {
+      const [m, v] = k.split('|'); const fin = [acha(3, m, v), acha(2, m, v)].find(temQtd);
+      (fin ? prontos : faltam).add(k);
+    });
+    const pendentes = [...prontos].filter(k => { const [m, v] = k.split('|'); return [acha(2, m, v), acha(3, m, v)].some(r => r && r.status !== 'corrigida'); }).length;
+
+    corpo.innerHTML = `
+    <div class="card filtros"><div class="row">
+      <div><label for="rc-data">Data do inventário</label><select id="rc-data">${datas.map(d => `<option value="${d}" ${d === rc.data ? 'selected' : ''}>${fmtBR(d)}</option>`).join('')}</select></div>
+      <div><label for="rc-arm">Armazém</label><select id="rc-arm">${arms.map(a => `<option ${a === rc.arm ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
+    </div></div>
+    ${rodada === 2 ? `<div class="card">
+      <h2 style="margin-top:0">Itens com erro no Físico × Sistema</h2>
+      <p class="muted small">Digite ou cole os códigos dos produtos que deram diferença (um ou vários, separados por espaço, vírgula ou linha). Cada validade contada na 1ª contagem vira uma linha para recontar.</p>
+      <div class="row"><div style="flex:3 1 260px"><label for="rc-cods">Códigos dos produtos</label><textarea id="rc-cods" rows="2" placeholder="402670 401860"></textarea></div>
+      <button class="pri" id="rc-add" style="flex:0 1 auto">Adicionar à 2ª contagem</button>
+      ${nomes.length > 1 ? '<button id="rc-div" style="flex:0 1 auto">Trazer divergências do Conferente 1 × 2</button>' : ''}</div>
+    </div>` : `<p class="muted small">Aqui ficam só os itens que você mandou da 2ª contagem por ainda estarem com erro. Para mandar um item, use o botão <b>3ª contagem</b> na aba 2ª contagem.</p>`}
+    <div class="kpis"><div class="kpi"><b>${lst.length}</b><span>itens na ${rodada}ª contagem</span></div><div class="kpi"><b>${lst.filter(temQtd).length}</b><span>já recontados</span></div><div class="kpi"><b>${lst.filter(r => !temQtd(r)).length}</b><span>faltam recontar</span></div><div class="kpi${pendentes ? ' k-atencao' : ''}"><b>${pendentes}</b><span>prontos para corrigir</span></div></div>
+    ${lst.length ? `<div class="scroll painel"><table class="rcont"><thead><tr><th>Produto</th><th>Descrição</th><th>Validade</th><th class="num">1ª contagem</th>${rodada === 3 ? '<th class="num">2ª contagem</th>' : ''}
+      <th class="num">Palete</th><th class="num">Caixas</th><th class="num">Unid.</th><th class="num">Total ${rodada}ª</th><th class="num">Dif. p/ 1ª</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${lst.map(r => { const t = totalRec(r), seg = rodada === 3 ? acha(2, r.material, r.validade) : null; return `<tr data-id="${esc(r.id)}">
+        <td class="prod">${esc(r.material)}</td><td>${esc(r.descricao || PRODUTOS.get(String(r.material))?.descricao || 'Item novo')}</td>
+        <td>${rodada === 2 ? `<input data-k="validade" class="val-in" inputmode="numeric" placeholder="sem validade" value="${esc(r.validade ? fmtCurta(r.validade) : '')}" aria-label="Validade">` : fmtCurta(r.validade) || '<span class="muted">sem</span>'}</td>
+        ${primeiraCel(r)}${rodada === 3 ? `<td class="num c2">${seg && temQtd(seg) ? (t2 => t2 != null ? fmtN(t2) : `${seg.qtd_paletes || 0} pal · ${seg.qtd_caixas || 0} cx · ${seg.qtd_unidades || 0} un`)(totalRec(seg)) : '<span class="muted">—</span>'}</td>` : ''}
+        <td class="q-in">${ent(r, 'qtd_paletes')}</td><td class="q-in">${ent(r, 'qtd_caixas')}</td><td class="q-in">${ent(r, 'qtd_unidades')}</td>
+        <td class="num tot">${t != null ? fmtN(t) : temQtd(r) ? '<span title="Cadastre unidades por caixa/palete em Produtos">?</span>' : ''}</td>${difCel(r, t)}
+        <td>${situacao(r, rodada)}</td>
+        <td class="nowrap">${rodada === 2 && !acha(3, r.material, r.validade) ? `<button class="mini" data-p3="${esc(r.id)}" title="Ainda com erro: recontar de novo">3ª contagem</button> ` : ''}<button class="mini" data-rm="${esc(r.id)}">Remover</button></td></tr>`; }).join('')}
+    </tbody></table></div>
+    ${rodada === 2 && lst.some(r => temQtd(r) && !acha(3, r.material, r.validade)) ? '<p class="small"><button class="mini" id="rc-p3-todos">Mandar para a 3ª contagem todos que não bateram com a 1ª</button></p>' : ''}`
+    : `<div class="card muted">${rodada === 2 ? 'Nenhum item na 2ª contagem. Adicione acima os códigos que deram erro no Físico × Sistema.' : 'Nenhum item na 3ª contagem.'}</div>`}
+    <div class="card corrigir">
+      <h2 style="margin-top:0">Corrigir a 1ª contagem</h2>
+      <p class="muted small">Para cada item recontado, a última recontagem (3ª, se tiver quantidade; senão a 2ª) substitui as linhas da 1ª contagem de ${fmtBR(rc.data)} (${esc(rc.arm)}), para cada conferente, no mesmo endereço da folha. As linhas antigas ficam no Histórico e podem ser restauradas. Depois baixa o Excel corrigido, com uma aba Recontagem.</p>
+      ${faltam.size ? `<p class="warn small">${faltam.size === 1 ? '1 item ainda não foi recontado e fica' : faltam.size + ' itens ainda não foram recontados e ficam'} como na 1ª contagem.</p>` : ''}
+      <button class="pri" id="rc-corrigir" ${prontos.size ? '' : 'disabled'}>${prontos.size && !pendentes ? 'Já corrigido: corrigir e exportar de novo' : `Corrigir e exportar Excel${prontos.size ? ` (${prontos.size} ${prontos.size === 1 ? 'item' : 'itens'})` : ''}`}</button>
+    </div>`;
+
+    const recarrega = () => abaRecontagem(corpo, rodada);
+    $('#rc-data').onchange = () => { rc.data = $('#rc-data').value; LS.set('inv.rc', rc); recarrega(); };
+    $('#rc-arm').onchange = () => { rc.arm = $('#rc-arm').value; LS.set('inv.rc', rc); recarrega(); };
+    const descricaoDe = (m, g) => PRODUTOS.get(String(m))?.descricao || g?.descricao || null;
+    const novaRec = (n, m, v, desc) => ({ id: uid(), inventario_data: rc.data, armazem: rc.arm, material: m, validade: v || null, rodada: n, descricao: desc || descricaoDe(m),
+      qtd_paletes: null, qtd_caixas: null, qtd_unidades: null, obs: null });
+    async function salva(lista, msg) {
+      if (!lista.length) { toast('Esses itens já estão na lista'); return; }
+      try { await DB.salvarRecontagens(lista); if (msg) toast(msg); recarrega(); } catch (e) { toast('Não foi possível salvar: ' + e.message); }
+    }
+    // pares material/validade da 1ª contagem para um código; sem 1ª contagem, uma linha sem validade
+    const itensDoCodigo = m => { const gs = [...grupos1.values()].filter(g => String(g.material) === m); return gs.length ? gs.map(g => [m, g.validade, g.descricao]) : [[m, null, null]]; };
+    if ($('#rc-add')) $('#rc-add').onclick = () => {
+      const cods = [...new Set($('#rc-cods').value.split(/[\s,;]+/).map(x => x.trim().replace(/\.0$/, '')).filter(Boolean))];
+      if (!cods.length) { toast('Digite pelo menos um código'); return $('#rc-cods').focus(); }
+      const novos = cods.flatMap(itensDoCodigo).filter(([m, v]) => !acha(2, m, v)).map(([m, v, d]) => novaRec(2, m, v, d));
+      salva(novos, `${novos.length} ${novos.length === 1 ? 'item adicionado' : 'itens adicionados'} à 2ª contagem`);
+    };
+    if ($('#rc-div')) $('#rc-div').onclick = () => {
+      const novos = divergencias(primeira, nomes.slice(0, 2), PRODUTOS).filter(d => d.situacao !== 'igual' && !acha(2, d.material, d.validade))
+        .map(d => novaRec(2, d.material, d.validade, d.descricao));
+      salva(novos, `${novos.length} divergências adicionadas à 2ª contagem`);
+    };
+    corpo.querySelectorAll('tr[data-id] input').forEach(inp => inp.onchange = async () => {
+      const r = recs.find(x => x.id === inp.closest('tr').dataset.id); const k = inp.dataset.k;
+      let v;
+      if (k === 'validade') {
+        v = inp.value.trim() ? parseData(inp.value, rc.data) : null;
+        if (inp.value.trim() && !v) { toast('Data inválida. Use dia-mês, ex.: 24-1'); return inp.focus(); }
+        if ((v || null) !== (r.validade || null) && acha(2, r.material, v)) { toast('Esse produto já está na lista com essa validade'); inp.value = r.validade ? fmtCurta(r.validade) : ''; return; }
+      } else {
+        v = num(inp.value);
+        if (inp.value.trim() && (v == null || v < 0)) { toast('Quantidade inválida'); return inp.focus(); }
+      }
+      const { status, criado_em, atualizado_em, corrigido_em, excluido_em, ...base } = r;
+      try {
+        const [salvo] = await DB.salvarRecontagens([{ ...base, [k]: v }]);
+        Object.assign(r, salvo || { [k]: v });
+        // a 3ª contagem segue a validade da 2ª
+        if (k === 'validade') { const t3 = recs.find(x => x.rodada === 3 && x.material === r.material && (x.validade || null) === (base.validade || null)); if (t3) { const { status: s3, criado_em: c3, atualizado_em: a3, corrigido_em: k3, excluido_em: e3, ...b3 } = t3; await DB.salvarRecontagens([{ ...b3, validade: v }]); } }
+        recarrega();
+      } catch (e) { toast('Não foi possível salvar: ' + e.message); }
+    });
+    corpo.querySelectorAll('[data-p3]').forEach(b => b.onclick = () => { const r = recs.find(x => x.id === b.dataset.p3); salva([novaRec(3, r.material, r.validade, r.descricao)], 'Item mandado para a 3ª contagem'); });
+    if ($('#rc-p3-todos')) $('#rc-p3-todos').onclick = () => {
+      const novos = daRodada(2).filter(r => temQtd(r) && !acha(3, r.material, r.validade)).filter(r => {
+        const g = grupos1.get(chave(r.material, r.validade)), t = totalRec(r);
+        return t == null || nomes.some(n => !g?.por[n] || g.por[n].semTotal || g.por[n].total !== t);
+      }).map(r => novaRec(3, r.material, r.validade, r.descricao));
+      if (!novos.length) { toast('Todos os itens recontados bateram com a 1ª contagem'); return; }
+      salva(novos, `${novos.length} ${novos.length === 1 ? 'item mandado' : 'itens mandados'} para a 3ª contagem`);
+    };
+    corpo.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+      const r = recs.find(x => x.id === b.dataset.rm);
+      const t3 = rodada === 2 ? acha(3, r.material, r.validade) : null;
+      if (!confirm(`Tirar ${r.material} da ${rodada}ª contagem?${t3 ? ' A 3ª contagem dele também sai.' : ''}${r.status === 'corrigida' ? ' A correção já feita na 1ª contagem continua (dá para restaurar as linhas antigas no Histórico).' : ''}`)) return;
+      try { await DB.excluirRecontagem(r.id); if (t3) await DB.excluirRecontagem(t3.id); toast('Item removido'); recarrega(); } catch (e) { toast('Erro: ' + e.message); }
+    });
+    $('#rc-corrigir').onclick = async () => {
+      if (!confirm(`Corrigir a 1ª contagem de ${fmtBR(rc.data)} (${rc.arm}) com ${prontos.size} ${prontos.size === 1 ? 'item recontado' : 'itens recontados'} e baixar o Excel corrigido?`)) return;
+      const b = $('#rc-corrigir'); b.disabled = true; b.textContent = 'Corrigindo…';
+      try {
+        const res = await DB.corrigirRecontagem(rc.data, rc.arm);
+        await carregarProdutos();
+        dados = (await DB.contagens()).map(enriquecer);
+        const doInv = dados.filter(r => r.inventario_data === rc.data && r.armazem === rc.arm && (!f.conferente || r.conferente === f.conferente));
+        // aba Recontagem do Excel: 1ª, 2ª e 3ª lado a lado
+        const resumo = [...prontos].map(k => {
+          const [m, v] = k.split('|'), g = grupos1.get(k), r2 = acha(2, m, v), r3 = acha(3, m, v), fin = temQtd(r3) ? r3 : r2;
+          return { material: m, descricao: descricaoDe(m, g) || '', validade: v || null,
+            primeira: nomes.map(n => `${n}: ${g?.por[n] ? qtdTxt(g.por[n]) : '-'}`).join(' | '),
+            segunda: temQtd(r2) ? totalRec(r2) : null, terceira: temQtd(r3) ? totalRec(r3) : null, final: totalRec(fin), rodada: fin.rodada };
+        });
+        await exportarExcel(doInv, `Painel de Controle ${fmtBR(rc.data).replace(/\//g, '-')} ${rc.arm} corrigido`, resumo);
+        toast(`1ª contagem corrigida: ${res.itens} ${res.itens === 1 ? 'item' : 'itens'} (${res.linhas} linhas). Excel baixado.`, 5000);
+      } catch (e) { toast('Não foi possível corrigir: ' + e.message, 5000); }
+      recarrega();
+    };
   }
 
   /* ---- aba Inventários: uma sessão por data + armazém ---- */
