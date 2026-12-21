@@ -11,7 +11,7 @@ Hoje dois conferentes contam os armazéns FRIO e SECO e anotam em folhas: págin
 | Quem | Onde | O que faz |
 |---|---|---|
 | Conferentes | Celular, pelo navegador (`#conferente-1`, `#conferente-2`…) | Anotam o produto (código), a quantidade em **palete, caixas e unidades** (com o total em unidades na hora) e a validade (`24-1`), e tocam em Adicionar. O Nº da linha é automático. Duas abas: **Anotar** e **Enviar**. Em Enviar, um botão manda tudo para a analista (inclusive correções e exclusões de linhas já enviadas); sem internet, geram o arquivo da contagem. Funciona sem sinal. |
-| Analista de inventário | Computador (`#analista`) | Seis abas: **Contagens** (visões Linhas, Por produto e Conferente 1 × 2, com importar arquivo, e-mail e Excel), **Físico × Sistema** (confronta a planilha da contagem com a do sistema e mostra as pendências), **2ª contagem** e **3ª contagem** (recontagem só dos itens com erro no Físico × Sistema, com Corrigir e exportar), **Inventários** (abrir/fechar cada data + armazém) e **Cadastros** (Produtos, Conferentes, Regras e exportação, Histórico). Baixa o Excel e monta o e-mail. |
+| Analista de inventário | Computador (`#analista`) | Quatro abas: **1ª contagem** (visões Linhas, Por produto e Conferente 1 × 2, com importar arquivo, e-mail, Excel e **Limpar** a data), **Físico × Sistema** (confronta a planilha da contagem com a do sistema e mostra as pendências), **2ª contagem** e **3ª contagem** (recontagem só dos itens com erro no Físico × Sistema, com Corrigir e exportar), e o botão **Configurações** com Inventários (abrir/fechar cada data + armazém), Produtos, Conferentes, Regras e exportação e Histórico. Baixa o Excel e monta o e-mail. |
 
 ### Regras principais
 
@@ -74,7 +74,7 @@ inv_config (regras, exportação) · inv_auditoria (histórico) · inv_schema_ve
 | `POST /api/contagens` | Conferentes (envio e correção) | Não |
 | `POST /api/contagens/excluir` | Conferente (apaga linhas que ele mesmo enviou) | Não |
 | `POST /api/login` | Analista | Senha `SENHA_ANALISTA` (limite de tentativas) |
-| `GET /api/contagens`, `DELETE /api/contagens/{id}`, `POST /api/contagens/{id}/restaurar` | Analista | Token (12 h) |
+| `GET /api/contagens`, `DELETE /api/contagens/{id}`, `POST /api/contagens/{id}/restaurar`, `POST /api/contagens/limpar` | Analista | Token (12 h) |
 | `GET /api/inventarios`, `POST /api/inventarios/{data}/{armazem}/fechar` e `/reabrir` | Analista | Token |
 | `POST /api/produtos` | Analista | Token |
 | `GET/POST /api/recontagens`, `DELETE /api/recontagens/{id}`, `POST /api/recontagens/corrigir` | Analista (2ª e 3ª contagem) | Token |

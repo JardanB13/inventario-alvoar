@@ -149,3 +149,15 @@ class CorrigirRecontagem(BaseModel):
     @classmethod
     def _arm(cls, v: str) -> str:
         return v.strip().upper()
+
+
+class LimparData(BaseModel):
+    """Tira do painel toda a contagem de uma data (de um armazém ou de todos)."""
+    inventario_data: date
+    armazem: Optional[str] = Field(default=None, max_length=10)
+
+    @field_validator("armazem")
+    @classmethod
+    def _arm(cls, v: Optional[str]) -> Optional[str]:
+        v = (v or "").strip().upper()
+        return v or None
