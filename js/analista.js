@@ -28,9 +28,9 @@ async function telaAnalista() {
   </div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-aba="contagens">1ª contagem</button>
-    <button role="tab" data-aba="fxs">Físico × Sistema</button>
     <button role="tab" data-aba="rc2">2ª contagem</button>
     <button role="tab" data-aba="rc3">3ª contagem</button>
+    <button role="tab" data-aba="fxs">Físico × Sistema</button>
   </nav>
   <section id="a-cont">
     <div class="barra">
