@@ -64,6 +64,22 @@ Uma linha da folha do conferente.
 
 Índices: `(inventario_data, armazem)` e `validade`.
 
+### inv_recontagens
+2ª e 3ª contagem dos itens que deram erro no Físico × Sistema (estrutura v3).
+
+| Coluna | Observação |
+|---|---|
+| id | Gerado no painel: salvar de novo não duplica |
+| inventario_data, armazem | Data e armazém da 1ª contagem que está sendo corrigida |
+| material, descricao, validade | O item recontado (validade vazia = linhas sem validade) |
+| rodada | 2 ou 3. Um item tem no máximo uma linha por rodada (a API garante) |
+| qtd_paletes, qtd_caixas, qtd_unidades | O que foi recontado (vazio = ainda não recontado) |
+| obs | |
+| status | `aberta` ou `corrigida`. Mudar a quantidade de um item corrigido volta para `aberta` |
+| criado_em, atualizado_em, corrigido_em, excluido_em | |
+
+**Corrigir** (`POST /api/recontagens/corrigir`): para cada item com quantidade, vale a 3ª contagem (senão a 2ª). Para cada conferente que contou aquela data e armazém, as linhas do item na 1ª contagem são excluídas logicamente (`excluido_por` = "2ª contagem" ou "3ª contagem", com registro no histórico) e entra uma linha nova em `inv_contagens` com id `rec-…` fixo por item e conferente, no Pág/Nº da primeira linha substituída. Corrigir de novo atualiza essa mesma linha.
+
 ## Histórico
 
 ### inv_auditoria

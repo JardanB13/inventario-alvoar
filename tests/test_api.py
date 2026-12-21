@@ -3,7 +3,7 @@ from conftest import linha
 
 def test_saude_mostra_estrutura(cliente):
     r = cliente.get("/saude").json()
-    assert r["ok"] and r["estrutura"] == r["estrutura_esperada"] == 2
+    assert r["ok"] and r["estrutura"] == r["estrutura_esperada"] == 3
 
 
 def test_cadastros_iniciais(cliente):
@@ -118,7 +118,7 @@ def test_site_so_serve_a_lista(cliente):
 
 
 def test_migracao_em_banco_antigo(tmp_path):
-    """Banco criado pela versão antiga (só produtos e contagens) recebe a v2 sem perder linhas."""
+    """Banco criado pela versão antiga (só produtos e contagens) recebe as versões novas sem perder linhas."""
     from sqlalchemy import create_engine, text
     from api import migracoes
     eng = create_engine(f"sqlite:///{tmp_path / 'antigo.db'}")
@@ -130,11 +130,12 @@ def test_migracao_em_banco_antigo(tmp_path):
                        "qtd_caixas NUMERIC, qtd_unidades NUMERIC, validade DATE, obs TEXT, anotado_em DATETIME, enviado_em DATETIME NOT NULL)"))
         c.execute(text("INSERT INTO inv_contagens (id, inventario_data, conferente, armazem, material, item_novo, qtd_caixas, enviado_em) "
                        "VALUES ('antiga-0001', '2026-12-10', 'Conferente 1', 'FRIO', '400011', 0, 5, '2026-12-10 10:00:00')"))
-    assert migracoes.aplicar(eng) == 2
-    assert migracoes.aplicar(eng) == 2  # rodar de novo não faz nada
+    assert migracoes.aplicar(eng) == 3
+    assert migracoes.aplicar(eng) == 3  # rodar de novo não faz nada
     with eng.connect() as c:
         assert c.execute(text("SELECT qtd_caixas, excluido_em FROM inv_contagens")).one() == (5, None)
         assert c.execute(text("SELECT count(*) FROM inv_conferentes")).scalar() == 2
+        assert c.execute(text("SELECT count(*) FROM inv_recontagens")).scalar() == 0
 
 
 def test_vivo_nao_depende_do_banco(cliente):

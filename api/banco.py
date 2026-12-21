@@ -8,6 +8,7 @@ Modelo de dados (detalhes em docs/modelo-de-dados.md):
     inv_produtos      cadastro SKU: vida útil, un/caixa, un/palete
     inv_inventarios   uma sessão por data + armazém, aberta ou fechada pela analista
     inv_contagens     cada linha da folha (Pág, Nº, código, palete, caixas, unid., validade)
+    inv_recontagens   2ª e 3ª contagem dos itens com erro (corrigem a 1ª contagem)
     inv_config        regras de criticidade e dados de exportação da analista
     inv_auditoria     quem fez o quê: exclusões, correções, fechamentos
     inv_schema_versao versões de estrutura já aplicadas
@@ -102,6 +103,30 @@ contagens = Table(
     Column("excluido_em", DateTime(timezone=True)),     # exclusão lógica: a linha continua no banco
     Column("excluido_por", String(60)),                 # analista ou o nome do conferente
     Index("ix_inv_contagens_data_armazem", "inventario_data", "armazem"),
+)
+
+# v3: 2ª e 3ª contagem dos itens que deram erro no Físico × Sistema
+recontagens = Table(
+    "inv_recontagens", meta,
+    Column("id", String(64), primary_key=True),          # gerado no painel: salvar de novo não duplica
+    Column("inventario_data", Date, nullable=False),
+    Column("armazem", String(10), nullable=False),
+    Column("material", String(40), nullable=False),
+    Column("descricao", Text),
+    Column("validade", Date),                            # vazio = linhas sem validade
+    Column("rodada", Integer, nullable=False),           # 2 = 2ª contagem, 3 = 3ª contagem
+    Column("qtd_paletes", Numeric),
+    Column("qtd_caixas", Numeric),
+    Column("qtd_unidades", Numeric),
+    Column("obs", Text),
+    Column("status", String(12), nullable=False, default="aberta"),  # aberta | corrigida
+    Column("criado_em", DateTime(timezone=True), nullable=False),
+    Column("atualizado_em", DateTime(timezone=True)),
+    Column("corrigido_em", DateTime(timezone=True)),
+    Column("excluido_em", DateTime(timezone=True)),
+    # um item (data + armazém + material + validade) tem no máximo uma linha por rodada: a API garante
+    # (validade vazia não entra bem num índice único do PostgreSQL)
+    Index("ix_inv_recontagens_data_armazem", "inventario_data", "armazem"),
 )
 
 # ---------- apoio ----------

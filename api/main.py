@@ -27,7 +27,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import cadastro_sku, config, migracoes
-from .rotas import cadastros, contagens, inventarios, produtos, site, sistema
+from .rotas import cadastros, contagens, inventarios, produtos, recontagens, site, sistema
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -76,7 +76,7 @@ def criar_app() -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origins=config.ORIGENS,
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
                        allow_headers=["Content-Type", "Authorization"])
-    for r in (sistema, produtos, contagens, inventarios, cadastros):
+    for r in (sistema, produtos, contagens, recontagens, inventarios, cadastros):
         app.include_router(r.rota)
     app.include_router(site.rota)  # por último: atende /{arquivo}
     return app
